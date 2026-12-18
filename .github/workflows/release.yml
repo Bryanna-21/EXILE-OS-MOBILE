@@ -1,0 +1,754 @@
+name: Release EXILE OS
+
+# Push di un tag vX.Y.Z (anche da Termux): pacchetti armv7, immagine per i Lumia
+# MSM8x26, repository OTA firmato su Cloudflare R2, release GitHub.
+# Oppure: push su main che cambia il file RELEASE (contiene la versione, es. 0.4.15)
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: [RELEASE]
+  # By hand too (GitHub sometimes drops the push event)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  DEVICE: qcom-msm8226
+  CHANNEL: stable
+  # Cartella pubblica su R2 servita da updates.cheipstudio.org
+  OTA_PREFIX: cheip-os/stable
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
+
+jobs:
+  lk1st:
+    # Bootloader caricato da BootShim al posto di resetphone.efi
+    runs-on: ubuntu-24.04
+    # it builds in a few minutes, but on 03/12 the Ubuntu mirror served the
+    # ARM toolchain at a few KB/s and the job hung: the build gets 15 minutes,
+    # then the bootloader of the last release is reused
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build lk1st msm8226
+        id: build
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-arm-none-eabi device-tree-compiler
+          git clone --depth 1 https://github.com/Mainline4Lumia/lk2nd lk2nd
+          cd lk2nd
+          # SD write commands for the web installer + WinUSB descriptors for WebUSB
+          git apply ../lk/cheip-sd.patch
+          make TOOLCHAIN_PREFIX=arm-none-eabi- lk1st-msm8226 LK2ND_COMPATIBLE="microsoft,superman-lte" LK2ND_DTB_HINT="msm8926-microsoft-superman-lte" LK2ND_DISPLAY=cont-splash LK2ND_SIMPLEFB_DEFAULT="keep" LK2ND_RAMOOPS_DEFAULT="1" CHEIP_FASTBOOT_WINDOW=6000 MEMBASE=0x0FF00000 BASE_ADDR=0x10000000 SCRATCH_ADDR=0x20000000 SCRATCH_SIZE=0x18000000 -j"$(nproc)"
+          mkdir -p ../boot && cp build-lk1st-msm8226/lk_s.elf ../boot/emmc_appsboot.mbn
+          curl -fsSL -o ../boot/BootShim.efi https://github.com/imbushuo/boot-shim/releases/download/elf-loader-pre3/BootShim.efi
+      - name: Reuse the last bootloader
+        if: steps.build.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "::warning::lk1st build did not finish, reusing the bootloader of the last release"
+          mkdir -p boot
+          for t in $(gh release list -R "$GITHUB_REPOSITORY" -L 15 --json tagName -q '.[].tagName'); do
+            if gh release download "$t" -R "$GITHUB_REPOSITORY" -D boot --clobber -p emmc_appsboot.mbn -p BootShim.efi 2>/dev/null && [ -s boot/emmc_appsboot.mbn ] && [ -s boot/BootShim.efi ]; then
+              echo "bootloader from $t"; break
+            fi
+          done
+          [ -s boot/emmc_appsboot.mbn ] && [ -s boot/BootShim.efi ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot
+          path: boot/
+
+  shell:
+    # The shell for the phone, cross-compiled here with the Skia renderer
+    # (minutes, cached) instead of under emulation inside pmbootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then REL="$GITHUB_REF_NAME"; else REL="v$(tr -d ' \n' < RELEASE)"; fi
+          VER="${REL#v}"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+      - name: Alpine edge armv7 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # fresh caches after the Ubuntu 26.04 runs left broken ones (10/12)
+          prefix-key: v2-u2404
+          workspaces: |
+            shell
+            apps/calc
+          shared-key: armv7-skia
+          save-if: false
+      - name: Build
+        env:
+          # Novagram's key for Telegram (my.telegram.org). Without the two
+          # secrets the app asks each user for their own
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: sh scripts/cross-shell.sh sysroot cheip-shell-armv7 strip
+      - name: Store apps that run as their own program
+        # never blocks the release: without it the built-in app stays
+        continue-on-error: true
+        run: sh scripts/cross-app.sh sysroot calc cheip-calc-armv7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell-armv7
+          path: |
+            cheip-shell-armv7
+            cheip-calc-armv7
+          if-no-files-found: warn
+
+  shell-aarch64:
+    # The same shell for 64-bit phones. FemtoVG renderer: the one the 64-bit
+    # ports were tested with
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CHEIP_ARCH: aarch64
+      CHEIP_FEATURES: device
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then REL="$GITHUB_REF_NAME"; else REL="v$(tr -d ' \n' < RELEASE)"; fi
+          VER="${REL#v}"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+      - name: Alpine edge aarch64 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # fresh caches after the Ubuntu 26.04 runs left broken ones (10/12)
+          prefix-key: v2-u2404
+          workspaces: |
+            shell
+            apps/calc
+          shared-key: aarch64-release
+      - name: Build
+        env:
+          # Novagram's key for Telegram (my.telegram.org). Without the two
+          # secrets the app asks each user for their own
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: sh scripts/cross-shell.sh sysroot cheip-shell-aarch64 strip
+      - name: Store apps that run as their own program
+        continue-on-error: true
+        run: sh scripts/cross-app.sh sysroot calc cheip-calc-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell-aarch64
+          path: |
+            cheip-shell-aarch64
+            cheip-calc-aarch64
+          if-no-files-found: warn
+
+  ota-aarch64:
+    # The EXILE OS packages for 64-bit phones, signed with the same key: they
+    # go into the same update repository, so every device gets the release.
+    # Only this repository's own code runs here. If this job fails the Lumia
+    # release goes out anyway.
+    needs: shell-aarch64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shell-aarch64
+          path: prebuilt/
+      - name: Version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then REL="$GITHUB_REF_NAME"; else REL="v$(tr -d ' \n' < RELEASE)"; fi
+          VER="${REL#v}"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+          sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-shell/APKBUILD
+          (cd shell && cargo metadata --format-version 1 > /dev/null)
+          chmod 755 prebuilt/cheip-shell-aarch64 && git add -f prebuilt/cheip-shell-aarch64
+          if [ -f prebuilt/cheip-calc-aarch64 ]; then chmod 755 prebuilt/cheip-calc-aarch64 && git add -f prebuilt/cheip-calc-aarch64; fi
+          # Novagram's call engine with its libraries (built by "Calls engine")
+          if gh release download shell-dev -p "cheip-calls-aarch64.tar.gz" -p "cheip-calls-aarch64.tar.gz.sha256" -D prebuilt --clobber 2>/dev/null && (cd prebuilt && sha256sum -c cheip-calls-aarch64.tar.gz.sha256); then git add -f prebuilt/cheip-calls-aarch64.tar.gz; else echo "::warning::no call engine for aarch64: calls stay off"; fi
+          git -c user.name=ci -c user.email=ci@cheipstudio.org commit -qam "release $VER"
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          yes "" | pmbootstrap init || true
+          WORK="$(pmbootstrap config work)"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+      - name: Signing key
+        run: |
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
+          if [ -z "$CHEIP_APK_KEY" ]; then
+            echo "::warning::CHEIP_APK_KEY missing: test build with a throwaway key"
+            openssl genrsa -out /tmp/tmp.rsa 2048
+            openssl rsa -in /tmp/tmp.rsa -pubout -out keys/cheip-os.rsa.pub
+            CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
+          fi
+          printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-os.rsa"
+          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-os.rsa.pub"
+          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/cheip-os.rsa.pub"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
+          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
+      - name: Packages
+        run: |
+          mkdir -p "$APORTS/cheip"
+          cp -r packaging/cheip-shell "$APORTS/cheip/"
+          git archive --format=tar.gz --prefix="cheip-os-$VER/" -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
+          pmbootstrap checksum cheip-shell
+          pmbootstrap build --arch aarch64 cheip-shell || { tail -n 120 "$WORK/log.txt"; exit 1; }
+          if [ -f prebuilt/cheip-calc-aarch64 ]; then
+            cp -r packaging/cheip-app-calculator "$APORTS/cheip/"
+            sed -i "s/^_osver=.*/_osver=$VER/" "$APORTS/cheip/cheip-app-calculator/APKBUILD"
+            cp "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" "$APORTS/cheip/cheip-app-calculator/"
+            { pmbootstrap checksum cheip-app-calculator && pmbootstrap build --arch aarch64 cheip-app-calculator; } || echo "::warning::calculator package for aarch64 failed"
+          fi
+          mkdir -p ota-aarch64
+          PKGDIR="$(ls -d "$WORK"/packages/*/aarch64 | head -1)"
+          cp "$PKGDIR"/cheip-shell-*.apk ota-aarch64/
+          cp "$PKGDIR"/cheip-app-*.apk ota-aarch64/ 2>/dev/null || true
+          ls -la ota-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ota-aarch64
+          path: ota-aarch64/*.apk
+          retention-days: 7
+
+  device-packages:
+    # Each device's own package (cheip-device-<codename>, written by its
+    # maintainer). Their build files run HERE, in a job that has no signing
+    # key, no secret and a read-only token; the release job checks and signs
+    # what comes out. If this job fails the release goes out without them.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CHEIP_APK_KEY: ""
+      R2_BUCKET: ""
+      GITHUB_TOKEN: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          yes "" | pmbootstrap init || true
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          mkdir -p device-packages "$APORTS/cheip"
+          python3 tools/device_packages.py list > device-packages/list.txt
+          cat device-packages/list.txt
+          # Device packages depend on cheip-shell (and the UI), which the
+          # release job builds, not this one. pmbootstrap builds dependencies
+          # first even with -i, so empty stand-ins with those names are built
+          # here and thrown away: the device package keeps its real depends=.
+          # (0.6.41: "dependency not found"; 0.6.42 with the real aports: the
+          # shell's own build failed in this job)
+          for p in cheip-shell postmarketos-ui-cheip; do
+            rm -rf "$APORTS/cheip/$p" && mkdir -p "$APORTS/cheip/$p"
+            printf '%s\n' "pkgname=$p" "pkgver=0.0.0" "pkgrel=0" "pkgdesc=\"stand-in for building device packages\"" \
+              "url=https://github.com/cheipstudio-cmyk/cheip-os" "arch=\"noarch\"" "license=\"GPL-3.0-or-later\"" "options=\"!check\"" \
+              'package() { install -Dm644 /dev/null "$pkgdir/usr/share/doc/$pkgname/stand-in"; }' > "$APORTS/cheip/$p/APKBUILD"
+          done
+          while read -r code arch dir; do
+            pkg="cheip-device-$code"
+            rm -rf "$APORTS/cheip/$pkg" && cp -r "$dir" "$APORTS/cheip/$pkg"
+            # sources kept in a files/ folder next to the APKBUILD (S4, Nexus 5):
+            # abuild looks for them beside it, so "abuild checksum" failed
+            if [ -d "$dir/files" ]; then cp -r "$dir"/files/. "$APORTS/cheip/$pkg/"; fi
+            if pmbootstrap checksum "$pkg" && pmbootstrap build -i "$pkg"; then
+              f=$(find "$WORK"/packages -name "$pkg-[0-9]*.apk" | head -n 1)
+              if [ -n "$f" ]; then mkdir -p "device-packages/$arch" && cp "$f" "device-packages/$arch/" && echo "::notice::$pkg built"; fi
+            else
+              echo "::warning::$pkg did not build: left out of this release"
+              tail -n 30 "$WORK/log.txt" || true
+            fi
+          done < device-packages/list.txt
+          ls -R device-packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-packages
+          path: device-packages/
+          retention-days: 7
+
+  release:
+    needs: [lk1st, shell, ota-aarch64, device-packages]
+    # the 64-bit packages are a bonus: without them the release goes out the same
+    if: ${{ always() && needs.lk1st.result == 'success' && needs.shell.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: boot
+          path: boot/
+      - uses: actions/download-artifact@v4
+        with:
+          name: shell-armv7
+          path: prebuilt/
+
+      - name: 64-bit packages (when their job made them)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ota-aarch64
+          path: ota-aarch64/
+
+      - name: Device packages (when their job made them)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: device-packages
+          path: device-packages/
+
+      - name: Versione dal tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then REL="$GITHUB_REF_NAME"; else REL="v$(tr -d ' \n' < RELEASE)"; fi
+          VER="${REL#v}"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "REL=$REL" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+          # the OS packages follow the release; Store apps keep their own version
+          sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-shell/APKBUILD packaging/postmarketos-ui-cheip/APKBUILD
+          test -f keys/cheip-os.rsa.pub || { echo "Manca keys/cheip-os.rsa.pub: lancia scripts/gen-key.sh"; exit 1; }
+
+      - name: Commit locale della versione (serve a git archive)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          (cd shell && cargo metadata --format-version 1 > /dev/null)
+          # the cross-compiled shell goes into the source tarball (APKBUILD uses it)
+          chmod 755 prebuilt/cheip-shell-armv7 && git add -f prebuilt/cheip-shell-armv7
+          if [ -f prebuilt/cheip-calc-armv7 ]; then chmod 755 prebuilt/cheip-calc-armv7 && git add -f prebuilt/cheip-calc-armv7; fi
+          # Novagram's call engine with its libraries (built by "Calls engine")
+          if gh release download shell-dev -p "cheip-calls-armv7.tar.gz" -p "cheip-calls-armv7.tar.gz.sha256" -D prebuilt --clobber 2>/dev/null && (cd prebuilt && sha256sum -c cheip-calls-armv7.tar.gz.sha256); then git add -f prebuilt/cheip-calls-armv7.tar.gz; else echo "::warning::no call engine for armv7: calls stay off"; fi
+          git -c user.name=ci -c user.email=ci@cheipstudio.org commit -qam "release $VER"
+
+      - name: Installa pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo modprobe loop || true
+
+      - name: Configura pmbootstrap
+        run: |
+          yes "" | pmbootstrap init || true
+          pmbootstrap config device "$DEVICE"
+          pmbootstrap config user cheip
+          pmbootstrap config hostname cheip-os
+          pmbootstrap config timezone Europe/Rome
+          pmbootstrap config locale it_IT.UTF-8
+          WORK="$(pmbootstrap config work)"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+
+      # Compiler cache kept between releases: the kernel recompiles only what changed
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.WORK }}/cache_ccache_x86_64
+            ${{ env.WORK }}/cache_ccache_armv7
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
+      # Rust compiler cache (pmbootstrap builds the shell through sccache)
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.WORK }}/cache_sccache
+          key: sccache-${{ github.run_id }}
+          restore-keys: sccache-
+
+      - name: Permessi ccache
+        run: |
+          for d in "$WORK"/cache_ccache_x86_64 "$WORK"/cache_ccache_armv7 "$WORK"/cache_sccache; do
+            [ -d "$d" ] && sudo chown -R 12345:12345 "$d" && echo "::notice::ccache restored: $(sudo du -sh "$d" | cut -f1) in $(basename "$d")"
+          done
+          true
+
+      - name: Chiave di firma OTA
+        # pmbootstrap firma pacchetti e indice con la chiave in config_abuild:
+        # mettendoci la nostra, il repository è subito verificabile dai telefoni.
+        run: |
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
+          if [ -z "$CHEIP_APK_KEY" ]; then
+            # Senza il segreto: chiave usa e getta, va bene per le build di prova
+            echo "::warning::CHEIP_APK_KEY mancante: build di prova con chiave temporanea"
+            openssl genrsa -out /tmp/tmp.rsa 2048
+            openssl rsa -in /tmp/tmp.rsa -pubout -out keys/cheip-os.rsa.pub
+            CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
+          fi
+          printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-os.rsa"
+          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-os.rsa.pub"
+          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/cheip-os.rsa.pub"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
+          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
+          # Readable by the pmos user (uid 12345) inside the build chroot
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
+
+      - name: Pacchetti Cheip nei pmaports
+        run: |
+          mkdir -p "$APORTS/cheip"
+          cp -r packaging/cheip-shell packaging/postmarketos-ui-cheip "$APORTS/cheip/"
+          git archive --format=tar.gz --prefix="cheip-os-$VER/" -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
+          # Store apps: their own package and version, same source tarball
+          if [ -f prebuilt/cheip-calc-armv7 ]; then
+            cp -r packaging/cheip-app-calculator "$APORTS/cheip/"
+            CV=$(sed -n 's/^pkgver=//p' packaging/cheip-app-calculator/APKBUILD)
+            sed -i "s/^_osver=.*/_osver=$VER/" "$APORTS/cheip/cheip-app-calculator/APKBUILD"
+            cp "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" "$APORTS/cheip/cheip-app-calculator/"
+            pmbootstrap checksum cheip-app-calculator || echo "::warning::calculator package checksum failed"
+            echo "::notice::Store app cheip-app-calculator $CV"
+          fi
+          cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
+          pmbootstrap checksum cheip-shell postmarketos-ui-cheip
+          pmbootstrap config ui cheip
+
+      - name: Kernel with the Lumia SMP patch (all four cores)
+        # If it fails the image still builds with the stock kernel (one core)
+        continue-on-error: true
+        run: |
+          KAPK="$(find "$APORTS/device" -path '*/linux-postmarketos-qcom-msm8226/APKBUILD' | head -1)"
+          test -n "$KAPK"
+          KDIR="$(dirname "$KAPK")"
+          # Patch made against msm8226-mainline/linux v6.16.12-msm8226-u2 (the tree this
+          # APKBUILD builds): appends the parking protocol code to platsmp.c
+          # 0001: SMP parking protocol. 0002: Adreno GPU as a render-only device
+          cp kernel/0*.patch kernel/cheip-audio.config "$KDIR/"
+          python3 - "$KAPK" "$KDIR"/0*.patch "$KDIR"/cheip-audio.config <<'PY'
+          import re, sys, hashlib, os
+          p, srcs = sys.argv[1], sys.argv[2:]
+          s = open(p).read()
+          names = [os.path.basename(x) for x in srcs]
+          # Audio options on top of the pmaports config (ADSP, APR, QDSP6, SLIMbus)
+          s, n = re.subn(r'(\n(\s*)cp "\$srcdir/config-\$_flavor\.\$arch" \.config\n)',
+                         lambda m: m.group(1) + m.group(2) + 'cat "$srcdir"/cheip-audio.config >> .config\n' + m.group(2) + 'make ARCH="$_carch" LLVM=1 olddefconfig\n', s, count=1)
+          if n == 0:
+              raise SystemExit("no config copy in the kernel prepare()")
+          names_patch = [x for x in names if x.endswith('.patch')]
+          s = re.sub(r'^source="', 'source="\n' + ''.join('\t' + n + '\n' for n in names) + '\t', s, count=1, flags=re.M)
+          # A new pkgrel for every EXILE OS release (0.4.86 -> 4086 + upstream): the
+          # same version string twice and apk never installs the newer kernel over the air
+          ver = os.environ.get("VER", "0.0.0").split(".")
+          bump = int(ver[1]) * 1000 + int(ver[2]) if len(ver) == 3 and ver[1].isdigit() and ver[2].isdigit() else 100
+          s = re.sub(r'^pkgrel=(\d+)', lambda m: 'pkgrel=%d' % (int(m.group(1)) + bump), s, count=1, flags=re.M)
+          # Apply them explicitly too, and stop the build if the SMP code is not there:
+          # a kernel without it must never be called "the SMP kernel" again
+          hook = ''.join('\tpatch -N -p1 -i "$srcdir"/' + n + ' || true\n' for n in names_patch) + (
+                  '\tgrep -q park_boot_secondary arch/arm/mach-qcom/platsmp.c || { echo "SMP patch missing"; return 1; }\n'
+                  '\tgrep -q adreno_display_enabled drivers/gpu/drm/msm/adreno/adreno_device.c || { echo "GPU patch missing"; return 1; }\n'
+                  '\tgrep -q "VRAM carveout buffers" drivers/gpu/drm/msm/msm_gem_shrinker.c || { echo "GPU shrinker patch missing"; return 1; }\n'
+                  '\tgrep -q vram_overflow drivers/gpu/drm/msm/msm_gem.c && echo "CHEIP-VRAM overflow patch in" || echo "CHEIP-VRAM overflow patch missing"\n'
+                  '\tgrep -q "EXILE OS: the Lumia 735 Pronto" drivers/net/wireless/ath/wcn36xx/main.c && echo "CHEIP-WIFI-SCAN-OK" || echo "CHEIP-WIFI-SCAN-MISSING"\n')
+          s, n = re.subn(r'(^\s*default_prepare\s*\n)', lambda m: m.group(1) + hook, s, count=1, flags=re.M)
+          if n == 0:
+              raise SystemExit("no default_prepare in the kernel APKBUILD")
+          # After make: the linked vmlinux must contain the SMP code, or the package fails
+          s, n = re.subn(r'(\nbuild\(\) \{.*?\n)(\})', lambda m: m.group(1) + '\tif grep -q "parking mailbox" vmlinux; then echo "CHEIP-SMP-OK vmlinux"; else echo "CHEIP-SMP-MISSING vmlinux"; return 1; fi\n' + m.group(2), s, count=1, flags=re.S)
+          if n == 0:
+              raise SystemExit("no build() in the kernel APKBUILD")
+          sums = ''.join(hashlib.sha512(open(x, 'rb').read()).hexdigest() + '  ' + os.path.basename(x) + '\n' for x in srcs)
+          s, n = re.subn(r'^sha512sums="', 'sha512sums="\n' + sums.rstrip('\n'), s, count=1, flags=re.M)
+          if n == 0:
+              raise SystemExit("no sha512sums in the kernel APKBUILD")
+          open(p, 'w').write(s)
+          PY
+          echo "::notice::kernel APKBUILD: $(grep -c parking "$KAPK") lines mention parking, $(grep '^pkgrel' "$KAPK")"
+          cp "$KAPK" kernel-APKBUILD.txt
+          set +e
+          # GitHub sometimes answers 502 on the kernel tarball: retry the download up to 4 times
+          for try in 1 2 3 4; do
+            pmbootstrap build --arch armv7 linux-postmarketos-qcom-msm8226 2>&1 | tee kernel-build.txt
+            rc=${PIPESTATUS[0]}
+            [ "$rc" -eq 0 ] && break
+            tail -n 40 "$WORK/log.txt" | grep -q "fetch failed" || break
+            echo "::warning::kernel tarball download failed (attempt $try), retrying"
+            sleep 30
+          done
+          # abuild's own lines about patches, as public notices
+          grep -E ">>> linux-postmarketos-qcom-msm8226: |patching file|Hunk|SMP patch|CHEIP-SMP|CHEIP-VRAM|CHEIP-WIFI" "$WORK/log.txt" | tail -n 12 | while IFS= read -r l; do echo "::notice::$l"; done
+          # What the build did with our patch, for the release assets
+          grep -n "parking\|mach-qcom\|platsmp" "$WORK/log.txt" | tail -n 60 > kernel-parking.txt
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            { cat kernel-build.txt; tail -n 300 "$WORK/log.txt"; } > kernel-log.txt
+            # The real error, readable without a login
+            grep -vE "^\s*$" "$WORK/log.txt" | grep -v "^(.*) \[" | tail -n 25 | while IFS= read -r l; do echo "::error::kernel: ${l:0:300}"; done
+            # Back to the stock kernel package, or pmbootstrap install would try to rebuild it
+            git -C "$KDIR" checkout -- . && rm -f "$KDIR"/0*.patch "$KDIR"/cheip-audio.config
+            exit 3
+          fi
+          # Proof that the SMP code is really inside the kernel that goes in the image
+          KPKG="$(find "$WORK/packages" -name 'linux-postmarketos-qcom-msm8226-*.apk' | head -1)"
+          echo "::notice::built kernel package: $KPKG"
+          # An .apk is several gzip streams: -i reads past the first end-of-archive
+          mkdir -p /tmp/kpkg && tar -xzif "$KPKG" -C /tmp/kpkg 2>/dev/null || true
+          SRC_SMP="$(sudo grep -c park_boot_secondary "$WORK"/chroot_native/home/pmos/build/src/linux-*/arch/arm/mach-qcom/platsmp.c 2>/dev/null || echo 0)"
+          echo "::notice::platsmp.c in the build tree mentions park_boot_secondary $SRC_SMP times"
+          if grep -q park_boot_secondary /tmp/kpkg/boot/System.map* 2>/dev/null; then
+            echo "::notice::SMP parking code IS in the kernel ($(basename "$KPKG"))"
+          else
+            echo "::warning::SMP parking code is NOT in the kernel ($(basename "$KPKG"))"
+            ls /tmp/kpkg/boot | head
+          fi
+
+      - name: Build armv7
+        run: |
+          pmbootstrap build --arch armv7 cheip-shell postmarketos-ui-cheip || {
+            grep -E "^error|^warning: unused|-->|error\[|panicked|ld:" "$WORK/log.txt" | tail -n 80
+            tail -n 120 "$WORK/log.txt"
+            exit 1
+          }
+
+      - name: Build Store apps
+        # never blocks the release: the built-in copies stay in the shell
+        continue-on-error: true
+        run: |
+          [ -d "$APORTS/cheip/cheip-app-calculator" ] || exit 0
+          pmbootstrap build --arch armv7 cheip-app-calculator || { tail -n 60 "$WORK/log.txt"; exit 1; }
+
+      - name: Immagine
+        run: |
+          set -x
+          # Store apps are not part of the image (0.6.11 failed adding the
+          # calculator package): they are installed from the Store
+          pmbootstrap -y install --zap --password 147147
+          find "$WORK/packages" -name 'linux-postmarketos-qcom-msm8226-*' | while read -r f; do echo "::notice::local kernel package: $f"; done
+          RFS="$(ls -d "$WORK"/chroot_rootfs_* | head -1)"
+          echo "::notice::rootfs kernel: $(sudo cat "$RFS"/lib/apk/db/installed 2>/dev/null | grep -A1 '^P:linux-postmarketos-qcom-msm8226$' | tr '\n' ' ')"
+          mkdir -p out
+          pmbootstrap export out
+          # lk1st has no bundled device DTB: explicit fdt line, boot log on screen
+          sudo apt-get install -y -qq e2fsprogs fdisk device-tree-compiler
+          for f in out/*.img; do case "$f" in *boot.img*) continue;; esac
+            sudo sh scripts/fix-extlinux.sh "$(readlink -f "$f")" qcom-msm8926-microsoft-superman-lte.dtb; done
+          # Final proof on the real image: the kernel in the boot partition has the SMP code
+          python3 - "$(readlink -f "$(ls out/*.img | grep -v boot.img | head -1)")" <<'PY'
+          import lzma, re, subprocess, sys
+          img = sys.argv[1]
+          dump = subprocess.run(["sfdisk", "-d", img], capture_output=True, text=True).stdout
+          m = re.search(r"start=\s*(\d+), size=\s*(\d+)", dump)
+          start, size = int(m.group(1)), int(m.group(2))
+          with open(img, "rb") as f:
+              f.seek(start * 512)
+              open("/tmp/bootpart", "wb").write(f.read(size * 512))
+          subprocess.run(["debugfs", "-R", "dump /vmlinuz /tmp/vmlinuz", "/tmp/bootpart"], capture_output=True)
+          d = open("/tmp/vmlinuz", "rb").read()
+          k = b""
+          for mm in re.finditer(re.escape(b"\xfd7zXZ\x00"), d):
+              try:
+                  k = lzma.LZMADecompressor(format=lzma.FORMAT_XZ).decompress(d[mm.start():]); break
+              except Exception:
+                  pass
+          ok = b"parking mailbox" in k
+          print(("::notice::IMAGE kernel HAS the SMP code" if ok else "::error::IMAGE kernel does NOT have the SMP code, no release") + f" ({len(k)} bytes)")
+          sys.exit(0 if ok else 9)
+          PY
+          for f in out/*.img; do xz -T0 -6 -c "$(readlink -f "$f")" > "dist-$(basename "$f").xz"; done
+          # boot.img per l'avvio da RAM con "fastboot boot" da lk1st
+          for f in out/boot.img*; do [ -e "$f" ] && cp "$(readlink -f "$f")" "dist-$(basename "$f")"; done
+          # Chunks for the web installer (served by GitHub Pages, same origin)
+          IMG="$(ls out/*.img | grep -v boot.img | head -1)"
+          python3 scripts/mkchunks.py "$(readlink -f "$IMG")" web/os "$VER"
+          # where extlinux.conf names the 735's device tree: the installer
+          # writes the 830's or the 640's path there instead (same length)
+          python3 - "$(readlink -f "$IMG")" web/os/manifest.json <<'PY'
+          import json, mmap, sys
+          img, man = sys.argv[1], sys.argv[2]
+          key = b"fdt /qcom-msm8926-microsoft-superman-lte.dtb"
+          offs = []
+          with open(img, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+              i = mm.find(key)
+              while i >= 0 and len(offs) < 8:
+                  offs.append(i + 4)
+                  i = mm.find(key, i + 1)
+          m = json.load(open(man))
+          m["fdt"] = offs
+          json.dump(m, open(man, "w"), indent=1)
+          print("::notice::extlinux fdt path at", offs)
+          PY
+          mkdir -p web/os/boot && cp boot/BootShim.efi boot/emmc_appsboot.mbn web/os/boot/
+          tar -C web -cf dist-cheip-os-web.tar os
+          ls -la dist-* || true
+
+      - name: Repository OTA
+        # Not blocking: the image and the web installer go out anyway
+        continue-on-error: true
+        run: |
+          mkdir -p ota/armv7
+          PKGDIR="$(ls -d "$WORK"/packages/*/armv7 | head -1)"
+          cp "$PKGDIR"/cheip-shell-*.apk "$PKGDIR"/postmarketos-ui-cheip-*.apk ota/armv7/
+          # Store apps (installed, removed and updated one by one)
+          cp "$PKGDIR"/cheip-app-*.apk ota/armv7/ 2>/dev/null || true
+          # The Lumia kernel too (SMP, GPU, Wi-Fi patches): kernel fixes reach phones over the air
+          cp "$PKGDIR"/linux-postmarketos-qcom-msm8226-*.apk ota/armv7/ 2>/dev/null || echo "::warning::no Lumia kernel package for the OTA repository"
+          # The devices' own packages: checked one by one (the name each must
+          # have, nothing that stands for another package), the build job's
+          # signature dropped; signed below with our key
+          for arch in armv7 aarch64; do
+            mkdir -p "devpk/$arch"
+            for f in device-packages/$arch/cheip-device-*.apk; do
+              [ -f "$f" ] || continue
+              code=$(basename "$f" | sed -E 's/^cheip-device-(.*)-[0-9][^-]*-r[0-9]+\.apk$/\1/')
+              grep -q "^$code $arch " device-packages/list.txt || { echo "::warning::$f is not in the list"; continue; }
+              python3 tools/device_packages.py unsign "$f" "devpk/$arch/$(basename "$f")" "$code" || echo "::warning::$(basename "$f") refused"
+            done
+          done
+          cp devpk/armv7/*.apk ota/armv7/ 2>/dev/null || true
+          # Indice firmato con la nostra chiave, dentro il chroot di pmbootstrap
+          sudo cp -r ota/armv7 "$WORK/chroot_native/tmp/ota"
+          pmbootstrap chroot --add=abuild,apk-tools -- sh -c 'cd /tmp/ota && for f in cheip-device-*.apk; do [ -f "$f" ] || continue; abuild-sign -k /home/pmos/.abuild/cheip-os.rsa "$f" || rm -f "$f"; done; apk index --allow-untrusted -o APKINDEX.tar.gz *.apk && abuild-sign -k /home/pmos/.abuild/cheip-os.rsa APKINDEX.tar.gz'
+          sudo cp "$WORK/chroot_native/tmp/ota/APKINDEX.tar.gz" ota/armv7/
+          # the device packages as signed in there (they are noarch: phones fetch them from noarch/)
+          mkdir -p ota/noarch
+          for f in "$WORK"/chroot_native/tmp/ota/cheip-device-*.apk; do [ -f "$f" ] && sudo cp "$f" ota/armv7/ && sudo cp "$f" ota/noarch/; done
+          # noarch packages are fetched from <repo>/noarch/
+          mkdir -p ota/noarch && cp ota/armv7/postmarketos-ui-cheip-*.apk ota/noarch/
+          # 64-bit phones: same repository, their own folder. The UI package is
+          # the very file of noarch/ (the index holds its checksum)
+          if ls ota-aarch64/cheip-shell-*.apk >/dev/null 2>&1; then
+            mkdir -p ota/aarch64 && cp ota-aarch64/*.apk ota/aarch64/ && cp ota/noarch/postmarketos-ui-cheip-*.apk ota/aarch64/
+            cp devpk/aarch64/*.apk ota/aarch64/ 2>/dev/null || true
+            sudo rm -rf "$WORK/chroot_native/tmp/ota64" && sudo cp -r ota/aarch64 "$WORK/chroot_native/tmp/ota64"
+            if pmbootstrap chroot --add=abuild,apk-tools -- sh -c 'cd /tmp/ota64 && for f in cheip-device-*.apk; do [ -f "$f" ] || continue; abuild-sign -k /home/pmos/.abuild/cheip-os.rsa "$f" || rm -f "$f"; done; apk index --allow-untrusted -o APKINDEX.tar.gz *.apk && abuild-sign -k /home/pmos/.abuild/cheip-os.rsa APKINDEX.tar.gz'; then
+              sudo cp "$WORK/chroot_native/tmp/ota64/APKINDEX.tar.gz" ota/aarch64/
+              for f in "$WORK"/chroot_native/tmp/ota64/cheip-device-*.apk; do [ -f "$f" ] && sudo cp "$f" ota/aarch64/ && sudo cp "$f" ota/noarch/; done
+            else
+              echo "::warning::no index for the 64-bit packages: left out of this release"; sudo rm -rf ota/aarch64
+            fi
+          else
+            echo "::warning::no 64-bit packages in this release"
+          fi
+          sudo chown -R "$USER" ota
+          # Changelog of this version (the "## <version>" section of CHANGELOG.md)
+          NOTES="$(awk -v v="## $VER" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md | sed '/^$/d')"
+          [ -n "$NOTES" ] || NOTES="$(git tag -l --format='%(contents:subject)' "$REL")"
+          printf '%s\n' "$NOTES" > release-notes.md
+          # RELEASE_KIND says "apps <version>" when this release only brings
+          # new versions of Cheip apps (written by the "App update" workflow)
+          KIND=os
+          [ "$(cat RELEASE_KIND 2>/dev/null)" = "apps $VER" ] && KIND=apps
+          python3 - "$VER" "$NOTES" "$KIND" > ota/manifest.json <<'PY'
+          import json, sys
+          print(json.dumps({
+              "version": sys.argv[1],
+              "notes": sys.argv[2],
+              # "apps": phones show the new app versions one by one in the
+              # Store and restart only the interface after installing
+              "kind": sys.argv[3],
+              # empty: every device running EXILE OS takes the release (its
+              # packages are in the folder of its processor family)
+              "devices": [],
+              # versions of the Cheip apps: the Store shows their updates one by one
+              "apps": json.load(open("shell/apps.json")),
+          }, indent=2))
+          PY
+          cat ota/manifest.json
+          # The site serves the OTA repository (GitHub Pages): it takes this tar from the run artifact
+          tar -C ota -cf dist-cheip-os-ota.tar .
+
+      - name: Upload su Cloudflare R2
+        if: env.R2_BUCKET != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          EP="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          # Prima i pacchetti, l'indice e il manifest per ultimi: nessun telefono vede un repo a metà
+          aws s3 cp ota/armv7/ "s3://$R2_BUCKET/$OTA_PREFIX/armv7/" --recursive --exclude APKINDEX.tar.gz --endpoint-url "$EP"
+          aws s3 cp ota/armv7/APKINDEX.tar.gz "s3://$R2_BUCKET/$OTA_PREFIX/armv7/APKINDEX.tar.gz" --endpoint-url "$EP"
+          aws s3 cp ota/manifest.json "s3://$R2_BUCKET/$OTA_PREFIX/manifest.json" --endpoint-url "$EP" --cache-control "no-cache"
+
+      - name: Copia di sicurezza dei file (se la release fallisce)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist-*
+          retention-days: 7
+
+      - name: ccache leggibile per il salvataggio
+        if: always()
+        run: sudo chmod -R a+rX "$WORK"/cache_ccache_* "$WORK"/cache_sccache 2>/dev/null; sudo du -sh "$WORK"/cache_* 2>/dev/null || true
+
+      - name: Release GitHub
+        # GitHub refuses this token the release update lately; the site takes the
+        # files from the run artifact above, so this step must not fail the build
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.REL }}
+          name: ${{ env.REL }}
+          target_commitish: ${{ github.sha }}
+          body_path: release-notes.md
+          files: |
+            dist-*
+            boot/BootShim.efi
+            boot/emmc_appsboot.mbn
+            ota/armv7/cheip-shell-*.apk
+            ota/armv7/postmarketos-ui-cheip-*.apk
+            ota/manifest.json
+            kernel-log.txt
+            kernel-APKBUILD.txt
+            kernel-parking.txt
+
+      - name: Log pmbootstrap in caso di errore
+        if: failure()
+        run: |
+          tail -n 400 "$WORK/log.txt" > ci-log.txt 2>&1 || true
+          echo "== righe di errore apk =="
+          grep -nE "ERROR|unable to select|no such package|breaks:|conflicts:|satisfies:" "$WORK/log.txt" | grep -vE "^\s*[0-9]+:\s+\S+-r[0-9]+\[" | tail -n 60 || true
+          echo "== coda del log (senza le liste required by) =="
+          grep -vE "^\s+\S+-r[0-9]+\[" ci-log.txt | tail -n 120
+
+      # Public copy of the failure log (job logs need a GitHub login to read)
+      - name: Pubblica il log dell'errore
+        if: failure()
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ci-logs
+          name: CI logs
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: |
+            ci-log.txt
+            kernel-log.txt

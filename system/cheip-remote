@@ -1,0 +1,30 @@
+#!/bin/sh
+# SSH on the USB network (172.16.42.1:22) for remote repairs.
+# Key login only (dropbear -s: no passwords), for the "dev" user,
+# which may run root commands through doas.
+# Only when switched on (Settings > Developer options > USB repair access,
+# /var/lib/cheip/remote-on): before 0.6.41 every phone accepted the
+# developer key (security review, 11/12). Off: what older versions set up
+# for the "dev" user is taken away
+if [ ! -e /var/lib/cheip/remote-on ] || [ -e /var/lib/cheip/remote-off ]; then
+	rm -f /etc/doas.d/cheip-remote.conf /home/dev/.ssh/authorized_keys 2>/dev/null
+	id dev >/dev/null 2>&1 && passwd -l dev >/dev/null 2>&1
+	exit 0
+fi
+KEY=/usr/share/cheip/claude-dev.pub
+[ -s "$KEY" ] || exit 0
+if ! id dev >/dev/null 2>&1; then
+	adduser -D -s /bin/sh dev
+fi
+# Locked password (no login with a password), key only
+passwd -l dev >/dev/null 2>&1
+mkdir -p /home/dev/.ssh
+cp "$KEY" /home/dev/.ssh/authorized_keys
+chown -R dev:dev /home/dev/.ssh
+chmod 700 /home/dev/.ssh
+chmod 600 /home/dev/.ssh/authorized_keys
+mkdir -p /etc/doas.d
+echo "permit nopass dev" > /etc/doas.d/cheip-remote.conf
+chmod 600 /etc/doas.d/cheip-remote.conf
+mkdir -p /etc/dropbear
+exec dropbear -R -s -g -p 172.16.42.1:22

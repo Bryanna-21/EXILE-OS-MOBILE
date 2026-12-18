@@ -1,0 +1,77 @@
+#!/bin/sh
+# EXILE OS: brings up the Adreno 305B as a render-only GPU (/dev/dri/renderD128)
+# next to the UEFI framebuffer. The screen stays on simpledrm, so a GPU failure
+# can never black out the display.
+# Runs once per boot, after the shell is up. If a previous attempt never
+# finished (the phone froze or rebooted while loading the driver), the marker is
+# still there and the GPU is skipped: delete it to try again.
+# Lumia 735 only (msm8226/msm8926): other phones have their own hardware
+grep -qaE 'qcom,msm8(2|9)26' /proc/device-tree/compatible 2>/dev/null || exit 0
+LOG=/var/log/cheip-gpu.txt
+DIR=/var/lib/cheip
+MARK=$DIR/gpu-trying
+mkdir -p "$DIR"
+# Which panel this phone has: the UEFI left the DSI controller running, its
+# lane setup and video timings identify the panel among the Nokia UEFI's list
+dsi_dump() {
+	echo "DSI registers (0xfd922800):"
+	dd if=/dev/mem bs=4 skip=$((0xfd922800 / 4)) count=24 2>/dev/null | od -A x -t x4 | head -n 6
+}
+# Reading registers of a block whose clock is off can freeze the phone: the
+# marker makes the next boot skip it if that happens
+mkdir -p "$DIR"
+if [ -e "$DIR/dsi-trying" ]; then
+	echo "DSI read skipped: the last one never finished" > /var/log/cheip-dsi.txt
+else
+	touch "$DIR/dsi-trying"; sync
+	dsi_dump > /var/log/cheip-dsi.txt 2>&1
+	rm -f "$DIR/dsi-trying"; sync
+fi
+chmod 644 /var/log/cheip-dsi.txt
+# A freeze during the screen test leaves both markers: the driver itself was
+# fine, so only that test is skipped next time
+[ -e "$DIR/flip-trying" ] && rm -f "$MARK"
+if [ -e "$MARK" ]; then
+	echo "skipped: the last attempt to start the GPU never finished" > "$LOG"
+	echo "to retry: rm $MARK and reboot" >> "$LOG"
+	chmod 644 "$LOG"; exit 0
+fi
+touch "$MARK"; sync
+{
+	echo "loading msm (Adreno 305B, VRAM carveout, no display)"
+	# The carveout is RAM taken for good. Measured on 04/12: the shell alone
+	# holds about 65 MB of GPU buffers (96 MB in total was too little in
+	# 0.4.66): 128 MB. Android's apps held up to 120 MB more (the home lost
+	# its icons at 128): 192 MB with Android set up
+	# 0.6.33: 64 MB. Since kernel 0011 what does not fit comes from the CMA
+	# pool only while it is used (msm.vram_overflow). Tried on the phone
+	# (05/12): free RAM at the home 132 -> 416 MB, browser on the GPU fine
+	V=64
+	echo "$V" > /run/cheip-vram
+	modprobe msm vram=${V}m 2>&1 || echo "modprobe msm failed"
+	sleep 3
+	for n in /dev/dri/*; do echo "device $n"; done
+	echo "module: $(lsmod 2>/dev/null | grep -E '^msm ' | cut -c1-40)"
+	# Why the GPU device has no driver: DT status, binding, deferred probes
+	g=/sys/bus/platform/devices/fdb00000.gpu
+	echo "dt status: $(tr -d '\0' < /proc/device-tree/soc/gpu@fdb00000/status 2>/dev/null)"
+	echo "device: $([ -e $g ] && echo present || echo missing), driver: $(basename "$(readlink $g/driver 2>/dev/null)" 2>/dev/null)"
+	echo "waiting for supplier: $(cat $g/waiting_for_supplier 2>/dev/null)"
+	ls $g/ 2>/dev/null | grep -E "^supplier:" | tr '\n' ' '; echo
+	echo "mmcc driver: $(basename "$(readlink /sys/bus/platform/devices/fd8c0000.clock-controller/driver 2>/dev/null)" 2>/dev/null)"
+	mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+	echo "deferred:"; cut -c1-100 /sys/kernel/debug/devices_deferred 2>/dev/null | head -n 8
+	dmesg 2>/dev/null | grep -iE "adreno|a3xx|ocmem|carveout|vram|a330_p|headless|\[drm|msm_drm|msm_gpu|gdsc|oxili" | grep -viE "msm_serial|msm_hsusb" | tail -n 20 | cut -c1-110
+	chmod 666 /dev/dri/renderD* 2>/dev/null
+	if [ -e /dev/dri/renderD128 ]; then
+		echo "EGL test (surfaceless):"
+		EGL_PLATFORM=surfaceless timeout 20 eglinfo -B 2>&1 | grep -iE "vendor|renderer|version|error|fail|EGL API" | head -n 12 | cut -c1-110
+		# The interface draws on the GPU by default (no more colour test):
+		# gpu-ui-off turns it back to the CPU renderer
+		if [ -e "$DIR/gpu-ui-off" ]; then echo "interface: CPU (gpu-ui-off)"; else echo "interface: GPU"; fi
+	else
+		echo "no render node: the GPU did not start"
+	fi
+} > "$LOG" 2>&1
+chmod 644 "$LOG"
+rm -f "$MARK"; sync

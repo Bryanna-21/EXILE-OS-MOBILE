@@ -1,0 +1,147 @@
+name: Shell dev build (armv7 and aarch64, fast)
+
+# The shell alone, cross-compiled on the x86 runner against an Alpine edge
+# armv7 sysroot (minutes, not the 40 of a full release). Published as the
+# "shell-dev" prerelease: the phone fetches it over Wi-Fi and swaps the binary,
+# to measure a change on real hardware without a new system image.
+on:
+  push:
+    branches: [main]
+    paths: ["shell/**", "apps/**", "translations/**", "scripts/cross-*.sh", ".github/workflows/shell-dev.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shell-dev
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alpine edge armv7 sysroot
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm pkg-config
+          M=https://dl-cdn.alpinelinux.org/alpine/edge
+          curl -fsSL "$M/main/x86_64/" | grep -o 'apk-tools-static-[0-9][^"]*\.apk' | head -1 > /tmp/apkname
+          curl -fsSL "$M/main/x86_64/$(cat /tmp/apkname)" | tar -xz -C /tmp sbin/apk.static 2>/dev/null || true
+          S=$PWD/sysroot; mkdir -p $S
+          sudo /tmp/sbin/apk.static --arch armv7 -X $M/main -X $M/community -U --allow-untrusted --root $S --initdb --no-scripts \
+            add musl-dev gcc libgcc eudev-dev libinput-dev libdrm-dev mesa-dev libxkbcommon-dev fontconfig-dev libseat-dev gstreamer-dev gst-plugins-base-dev
+          sudo chown -R $USER $S
+          echo "SYSROOT=$S" >> $GITHUB_ENV
+          ls $S/usr/lib/gcc/
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # fresh caches after the Ubuntu 26.04 runs left broken ones (10/12)
+          prefix-key: v2-u2404
+          workspaces: shell
+          key: armv7-dev
+      - name: Build
+        env:
+          # Novagram's Telegram key (my.telegram.org), from the repository secrets
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        working-directory: shell
+        run: |
+          set -e
+          T=armv7-alpine-linux-musleabihf
+          printf '#!/bin/sh\nexec clang --target=%s --sysroot=%s -fuse-ld=lld "$@"\n' $T $SYSROOT > /tmp/cc-armv7
+          chmod +x /tmp/cc-armv7
+          export CC_armv7_unknown_linux_musleabihf=/tmp/cc-armv7
+          export CXX_armv7_unknown_linux_musleabihf=/tmp/cc-armv7
+          export AR_armv7_unknown_linux_musleabihf=llvm-ar
+          export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=/tmp/cc-armv7
+          export RUSTFLAGS="-C target-feature=-crt-static -C target-cpu=cortex-a7 -C target-feature=+neon,+vfp4"
+          export CARGO_PROFILE_RELEASE_STRIP=false
+          export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=$SYSROOT
+          export PKG_CONFIG_LIBDIR=$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/share/pkgconfig
+          cargo build --release --target armv7-unknown-linux-musleabihf --no-default-features --features device --bin cheip-shell
+          B=target/armv7-unknown-linux-musleabihf/release/cheip-shell
+          # symbols kept: perf on the phone needs them to name the hot functions
+          file $B
+          cp $B ../cheip-shell
+          cd .. && sha256sum cheip-shell > cheip-shell.sha256 && echo "${GITHUB_SHA}" > cheip-shell.commit
+      - name: Publish (shell-dev prerelease)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view shell-dev >/dev/null 2>&1 || gh release create shell-dev --prerelease --title "Shell dev build" --notes "Latest shell binary from main, for testing on the phone. Not a system release." --target main
+          gh release upload shell-dev cheip-shell cheip-shell.sha256 cheip-shell.commit --clobber
+
+  # Same shell with the Skia renderer (skia-mdp). Skia is built from source for
+  # armv7 musl the first time (long), then comes from the cache. Published as
+  # cheip-shell-skia next to the FemtoVG binary
+  build-skia:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alpine edge armv7 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # fresh caches after the Ubuntu 26.04 runs left broken ones (10/12)
+          prefix-key: v2-u2404
+          workspaces: shell
+          shared-key: armv7-skia
+          cache-on-failure: true
+      - name: Build
+        env:
+          # Novagram's Telegram key (my.telegram.org), from the repository secrets
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          sh scripts/cross-shell.sh sysroot cheip-shell-skia
+          sha256sum cheip-shell-skia > cheip-shell-skia.sha256
+      - name: Publish (shell-dev prerelease)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view shell-dev >/dev/null 2>&1 || gh release create shell-dev --prerelease --title "Shell dev build" --notes "Latest shell binary from main, for testing on the phone. Not a system release." --target main
+          gh release upload shell-dev cheip-shell-skia cheip-shell-skia.sha256 --clobber
+
+  # The same FemtoVG shell for 64-bit phones (LG G8X, devices/lg-mh2lm).
+  # Published as cheip-shell-aarch64 next to the armv7 binaries
+  build-aarch64:
+    runs-on: ubuntu-24.04
+    env:
+      CHEIP_ARCH: aarch64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alpine edge aarch64 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # fresh caches after the Ubuntu 26.04 runs left broken ones (10/12)
+          prefix-key: v2-u2404
+          workspaces: shell
+          key: aarch64-dev
+      - name: Build
+        env:
+          # Novagram's Telegram key (my.telegram.org), from the repository secrets
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          CHEIP_FEATURES: device
+        run: |
+          sh scripts/cross-shell.sh sysroot cheip-shell-aarch64
+          sha256sum cheip-shell-aarch64 > cheip-shell-aarch64.sha256
+      - name: Publish (shell-dev prerelease)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view shell-dev >/dev/null 2>&1 || gh release create shell-dev --prerelease --title "Shell dev build" --notes "Latest shell binary from main, for testing on the phone. Not a system release." --target main
+          gh release upload shell-dev cheip-shell-aarch64 cheip-shell-aarch64.sha256 --clobber

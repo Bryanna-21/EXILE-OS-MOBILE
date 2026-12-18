@@ -1,0 +1,8 @@
+#!/bin/sh
+# apk runs this after every package change. A kernel, eudev or firmware
+# package regenerates /boot (boot-deploy) with the stock device tree and
+# "fdtdir": the Lumia would then start with one core, no GPU and no Wi-Fi
+# (04/12: installing rmtfs did exactly that). Put the Lumia files back.
+[ "$1" = post-commit ] || exit 0
+[ -x /usr/libexec/cheip/cheip-bootfix ] && sh /usr/libexec/cheip/cheip-bootfix >/dev/null 2>&1
+exit 0

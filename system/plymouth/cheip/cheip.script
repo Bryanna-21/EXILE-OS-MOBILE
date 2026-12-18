@@ -1,0 +1,57 @@
+# EXILE OS boot logo: the same shapes the shell's own splash starts from, so
+# the hand-over to the shell looks like one animation
+Window.SetBackgroundTopColor(0.039, 0.051, 0.047);
+Window.SetBackgroundBottomColor(0.039, 0.051, 0.047);
+
+W = Window.GetWidth();
+H = Window.GetHeight();
+k = W / 720;
+
+halo_img = Image("halo.png");
+core_img = Image("core.png");
+word_img = Image("word.png");
+if (k != 1) {
+  halo_img = halo_img.Scale(halo_img.GetWidth() * k, halo_img.GetHeight() * k);
+  core_img = core_img.Scale(core_img.GetWidth() * k, core_img.GetHeight() * k);
+  word_img = word_img.Scale(word_img.GetWidth() * k, word_img.GetHeight() * k);
+}
+
+cy = Window.GetY() + H * 0.42;
+cx = Window.GetX() + W / 2;
+
+halo = Sprite(halo_img);
+halo.SetPosition(cx - halo_img.GetWidth() / 2, cy - halo_img.GetHeight() / 2, 0);
+halo.SetOpacity(0);
+core = Sprite(core_img);
+core.SetPosition(cx - core_img.GetWidth() / 2, cy - core_img.GetHeight() / 2, 1);
+core.SetOpacity(0);
+word = Sprite(word_img);
+word.SetPosition(cx - word_img.GetWidth() / 2, cy + 0.34 * W * 1.05 - 10 * k, 2);
+word.SetOpacity(0);
+
+msg = Sprite();
+msg.SetPosition(Window.GetX() + W * 0.08, Window.GetY() + H * 0.86, 3);
+
+t = 0;
+fun refresh() {
+  t++;
+  # core fades in over half a second, the wordmark after it
+  if (t < 25) core.SetOpacity(t / 25); else core.SetOpacity(1);
+  if (t > 20 && t < 45) word.SetOpacity((t - 20) / 25);
+  if (t >= 45) word.SetOpacity(1);
+  # the halo breathes while the system starts
+  p = Math.Sin(t / 50 * 3.14159);
+  halo.SetOpacity(0.55 + 0.45 * p * p);
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# Messages only when something needs the user (errors, fsck)
+fun message(text) {
+  if (text == "Loading") return;
+  img = Image.Text(text, 0.85, 0.88, 0.86, 1, "Sans 13");
+  msg.SetImage(img);
+  msg.SetX(Window.GetX() + (W - img.GetWidth()) / 2);
+}
+Plymouth.SetMessageFunction(message);
+fun nomessage() { msg.SetImage(Image.Text("", 1, 1, 1)); }
+Plymouth.SetQuitFunction(nomessage);

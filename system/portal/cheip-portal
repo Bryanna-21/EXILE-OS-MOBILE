@@ -1,0 +1,129 @@
+#!/usr/bin/python3
+# EXILE OS portal backend: Linux apps (GTK 4) open and save files through the
+# shell's own picker (the EXILE OS folders), not GTK's desktop dialog that
+# does not fit a phone. xdg-desktop-portal calls this
+# (org.freedesktop.impl.portal.FileChooser); the shell answers on
+# $XDG_RUNTIME_DIR/cheip-pick.sock.
+import json
+import os
+import socket
+import threading
+import urllib.parse
+
+from gi.repository import Gio, GLib
+
+BUS = "org.freedesktop.impl.portal.desktop.cheip"
+PATH = "/org/freedesktop/portal/desktop"
+XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.FileChooser">
+    <method name="OpenFile">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SaveFile">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SaveFiles">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+  </interface>
+</node>
+"""
+
+
+def ask_shell(req):
+    """One question to the shell's picker; None when nothing was chosen."""
+    sock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "cheip-pick.sock")
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(sock)
+        s.sendall((json.dumps(req) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            d = s.recv(65536)
+            if not d:
+                break
+            buf += d
+        s.close()
+        return json.loads(buf or b"{}").get("files")
+    except (OSError, ValueError):
+        return None
+
+
+def uris(paths):
+    return ["file://" + urllib.parse.quote(p) for p in paths]
+
+
+def opt(options, key, default=None):
+    v = options.get(key)
+    return v.unpack() if isinstance(v, GLib.Variant) else (v if v is not None else default)
+
+
+def handle(method, params, invocation):
+    handle_path, app_id, parent, title, options = params
+    if method == "OpenFile":
+        folder = bool(opt(options, "directory", False))
+        multiple = bool(opt(options, "multiple", False))
+        files = ask_shell({"title": title or ("Choose a folder" if folder else "Choose a file"), "folder": folder, "multiple": multiple})
+        if not files:
+            return (1, {})
+        return (0, {"uris": GLib.Variant("as", uris(files))})
+    if method == "SaveFile":
+        name = opt(options, "current_name", "") or "Untitled"
+        dirs = ask_shell({"title": title or f"Save {name}", "folder": True, "multiple": False, "save": True})
+        if not dirs:
+            return (1, {})
+        path = os.path.join(dirs[0], name)
+        stem, ext = os.path.splitext(name)
+        n = 1
+        while os.path.exists(path):
+            path = os.path.join(dirs[0], f"{stem} ({n}){ext}")
+            n += 1
+        return (0, {"uris": GLib.Variant("as", uris([path]))})
+    if method == "SaveFiles":
+        files = [bytes(f).rstrip(b"\0").decode(errors="replace") for f in (opt(options, "files", []) or [])]
+        dirs = ask_shell({"title": title or "Save files", "folder": True, "multiple": False, "save": True})
+        if not dirs:
+            return (1, {})
+        return (0, {"uris": GLib.Variant("as", uris([os.path.join(dirs[0], os.path.basename(f)) for f in files]))})
+    return (2, {})
+
+
+def on_call(conn, sender, path, iface, method, params, invocation):
+    # the picker waits for the person: answer from a thread, the loop stays free
+    def run():
+        try:
+            code, res = handle(method, params.unpack(), invocation)
+        except Exception as e:  # never leave the app waiting
+            print("cheip-portal:", e)
+            code, res = 2, {}
+        GLib.idle_add(lambda: invocation.return_value(GLib.Variant("(ua{sv})", (code, res))) and False)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def on_bus(conn, name):
+    info = Gio.DBusNodeInfo.new_for_xml(XML)
+    conn.register_object(PATH, info.interfaces[0], on_call, None, None)
+
+
+Gio.bus_own_name(Gio.BusType.SESSION, BUS, Gio.BusNameOwnerFlags.NONE, on_bus, None, lambda *a: loop.quit())
+loop = GLib.MainLoop()
+loop.run()

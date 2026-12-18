@@ -1,0 +1,28 @@
+{
+  "name": "Lumia 735",
+  "codename": "microsoft-superman-lte",
+  "arch": "armv7",
+  "pmos_device": "qcom-msm8226",
+  "status": "ready",
+  "maintainer": "cheipstudio-cmyk",
+  "tested": "0.6.34",
+  "works": [
+    "display",
+    "touch",
+    "wifi",
+    "bluetooth",
+    "audio",
+    "charging",
+    "gpu",
+    "rotation",
+    "usb",
+    "vibration"
+  ],
+  "missing": [
+    "modem",
+    "camera",
+    "suspend"
+  ],
+  "install": "lumia-sd",
+  "files": "The kernel patches, boot chain and device tree script for this phone still live in kernel/, boot/, lk/ and scripts/dtb-lumia.py; they move here with the per-device release."
+}

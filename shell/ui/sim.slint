@@ -1,0 +1,78 @@
+import { Theme } from "theme.slint";
+import { SimG, Shell } from "data.slint";
+import { Icons } from "icons.slint";
+import { Icon } from "components.slint";
+
+// SIM PIN (or PUK and a new PIN): digits on a big pad, as on Android. Skip
+// leaves the phone usable without the mobile network
+export component SimPinScreen inherits Rectangle {
+    background: Theme.surface;
+    property <string> entry;
+    // PUK mode: the PUK first, then the new PIN
+    property <string> puk-code;
+    property <bool> land: root.width > root.height;
+    property <length> hw: root.land ? root.width / 2 : root.width;
+    property <int> step: !SimG.puk ? 0 : root.puk-code == "" ? 1 : 2;
+    changed visible => { root.entry = ""; root.puk-code = ""; }
+    TouchArea { }
+    Icon {
+        x: (root.hw - 40px) / 2; y: root.land ? root.height / 2 - 120px : 88px;
+        d: Icons.sim-f; size: 40px; tint: Theme.primary;
+    }
+    Text {
+        x: 24px; width: root.hw - 48px; y: root.land ? root.height / 2 - 66px : 144px;
+        text: root.step == 0 ? @tr("Enter SIM PIN") : root.step == 1 ? @tr("Enter the PUK") : @tr("Choose a new SIM PIN");
+        color: Theme.on-surface; font-family: Theme.display; font-size: 24px; font-weight: 500; horizontal-alignment: center;
+    }
+    Text {
+        x: 24px; width: root.hw - 48px; y: root.land ? root.height / 2 - 32px : 180px;
+        text: SimG.busy ? @tr("Checking...")
+            : SimG.wrong ? (SimG.retries >= 0 ? @tr("Wrong code, ") + SimG.retries + (SimG.retries == 1 ? @tr(" try left") : @tr(" tries left")) : @tr("Wrong code"))
+            : SimG.retries >= 0 ? SimG.retries + (SimG.retries == 1 ? @tr(" try left") : @tr(" tries left"))
+            : root.step == 1 ? @tr("The SIM is locked. The PUK is on the card it came in") : "";
+        color: SimG.wrong ? Theme.error : Theme.on-surface-variant; font-family: Theme.body; font-size: 15px; horizontal-alignment: center; wrap: word-wrap;
+    }
+    HorizontalLayout {
+        x: 0; width: root.hw; y: root.land ? root.height / 2 + 6px : 220px; height: 16px; alignment: center; spacing: 12px;
+        for c in root.entry.character-count: Rectangle { width: 12px; height: 12px; y: 2px; border-radius: 6px; background: Theme.on-surface; }
+    }
+    property <length> kw: min(84px, (root.hw - 32px) / 3);
+    property <length> kh: root.land ? min(64px, (root.height - 48px) / 4) : 76px;
+    Rectangle {
+        width: 3 * root.kw; height: 4 * root.kh;
+        x: root.land ? root.hw + (root.hw - self.width) / 2 : (root.width - self.width) / 2;
+        y: root.land ? (root.height - self.height) / 2 : max(250px, root.height - self.height - 96px);
+        for k[i] in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK"]: Rectangle {
+            x: mod(i, 3) * root.kw + 6px; y: floor(i / 3) * root.kh + 4px; width: root.kw - 12px; height: root.kh - 8px;
+            border-radius: kk.pressed ? 20px : self.height / 2;
+            background: kk.pressed ? Theme.on-surface.with-alpha(0.2) : k == "OK" ? Theme.primary : Theme.container-high;
+            animate background, border-radius { duration: 140ms; }
+            if k != "<" && k != "OK": Text { text: k; color: Theme.on-surface; font-family: Theme.display; font-size: 26px; }
+            if k == "OK": Icon { d: Icons.check; size: 26px; tint: Theme.on-primary; }
+            if k == "<": Icon { d: Icons.backspace; size: 24px; tint: Theme.on-surface; }
+            kk := TouchArea {
+                enabled: !SimG.busy;
+                pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { Shell.haptic(); } }
+                clicked => {
+                    SimG.wrong = false;
+                    if (k == "<") {
+                        root.entry = "";
+                    } else if (k == "OK") {
+                        if (root.step == 0 && root.entry.character-count >= 4) { SimG.submit(root.entry); root.entry = ""; }
+                        else if (root.step == 1 && root.entry.character-count == 8) { root.puk-code = root.entry; root.entry = ""; }
+                        else if (root.step == 2 && root.entry.character-count >= 4) { SimG.submit-puk(root.puk-code, root.entry); root.entry = ""; root.puk-code = ""; }
+                    } else if (root.entry.character-count < 8) {
+                        root.entry = root.entry + k;
+                    }
+                }
+            }
+        }
+    }
+    // without the PIN: no calls or data, everything else works
+    Rectangle {
+        x: (root.hw - 140px) / 2; y: root.land ? root.height / 2 + 40px : root.height - 72px; width: 140px; height: 48px; border-radius: 24px;
+        background: sk.pressed ? Theme.state-pressed : transparent;
+        Text { text: @tr("Skip"); color: Theme.primary; font-family: Theme.body; font-size: 16px; font-weight: 600; }
+        sk := TouchArea { clicked => { SimG.skip(); } }
+    }
+}

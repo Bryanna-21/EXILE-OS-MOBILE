@@ -1,0 +1,444 @@
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm7201a-motorola-motus.dts b/arch/arm/boot/dts/qcom/qcom-msm7201a-motorola-motus.dts
+new file mode 100644
+index 000000000..4e4817ad0
+--- /dev/null
++++ b/arch/arm/boot/dts/qcom/qcom-msm7201a-motorola-motus.dts
+@@ -0,0 +1,438 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Motorola Backflip (MB300, "motus")
++ *
++ * Board facts come from the CM7 2.6.29 motus kernel (its board tables,
++ * kallsyms and boot log); see backflip/NOTES.md in this project.  It is
++ * chainloaded by U-Boot from the recovery partition, which passes the
++ * memory size in ATAGs.
++ */
++
++/dts-v1/;
++
++#include "qcom-msm7201a.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++
++/ {
++	model = "Motorola Backflip";
++	compatible = "motorola,motus", "qcom,msm7201a";
++
++	aliases {
++		mmc0 = &sdc1;
++		serial2 = &uart3;
++	};
++
++	chosen {
++		bootargs = "earlycon console=tty0 console=ttyMSM2,115200n8 consoleblank=120";
++		stdout-path = "serial2:115200n8";
++	};
++
++	/* 256 MiB of stacked EBI1, all of it Linux's (stock /proc/iomem) */
++	memory@10000000 {
++		device_type = "memory";
++		reg = <0x10000000 0x10000000>;
++	};
++
++	/* the bootloader leaves the MDDI link and the TPO panel up */
++	fb: framebuffer@aa200000 {
++		compatible = "qcom,msm7201a-mdp-dma2-fb";
++		reg = <0xaa200000 0x100000>,
++		      <0xaa600000 0x1000>;
++		reg-names = "mdp", "mddi";
++		interrupts = <19 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&pcom_clk PCOM_MDP_CLK>, <&pcom_clk PCOM_PMDH_CLK>;
++		clock-names = "mdp", "mddi";
++		width = <320>;
++		height = <480>;
++	};
++
++	/*
++	 * WLAN power is two GPIOs, not a PMIC rail (msm_sdcc2_setup_power):
++	 * REG_ON (35) switches the module's own LDO - modeled as the
++	 * host's vmmc - and RST_N (89) leaves reset 100 ms later (the
++	 * mmc core's pre/post power-on order does exactly that).
++	 * The host IRQ (gpio 19) is the SDIO card interrupt line.
++	 */
++	keyboard-backlight {
++		compatible = "motorola,pm7500-keyboard-backlight";
++		/* camera flash burst trigger (FLSH_DRV_N via MPP22) */
++		strobe-gpios = <&gpio 76 GPIO_ACTIVE_HIGH>;
++	};
++	/*
++	 * OSRAM SFH7743 proximity sensor: power enable on gpio 16, latched
++	 * presence output on gpio 29 (high = something close).  Not on i2c.
++	 */
++	/*
++	 * The aDSP (QDSP5) and the SMI pool the stock kernels shared with
++	 * it.  Same block as the Dream; the camera VFE task and audio run
++	 * on it.
++	 */
++	adsp@ac000000 {
++		compatible = "qcom,msm7201a-qdsp5";
++		reg = <0xac000000 0xd00000>,
++		      <0x02800000 0x800000>;
++		reg-names = "adsp", "pmem";
++		interrupts = <23 IRQ_TYPE_EDGE_RISING>;	/* ADSP_A9_A11 */
++		clocks = <&pcom_clk PCOM_VFE_CLK>, <&pcom_clk PCOM_VDC_CLK>;
++		clock-names = "vfe_clk", "vdc_clk";
++	};
++
++	/*
++	 * The PM7500 charger is modem-owned; this glue exposes the
++	 * "charger" supply that the HTC battery RPC driver switches and
++	 * tells the modem the cable type / allowed input current.
++	 */
++	charger {
++		compatible = "motorola,msm7x01-charger";
++	};
++
++	proximity {
++		compatible = "motorola,sfh7743";
++		enable-gpios = <&gpio 16 GPIO_ACTIVE_HIGH>;
++		sense-gpios = <&gpio 29 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&motus_prox_default>;
++	};
++
++
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio 89 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <150>;
++	};
++
++	reg_wlan: regulator-wlan {
++		compatible = "regulator-fixed";
++		regulator-name = "wlan-ldo";
++		regulator-min-microvolt = <2850000>;
++		regulator-max-microvolt = <2850000>;
++		gpio = <&gpio 35 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <100000>;
++	};
++};
++
++&uart3 {
++	status = "okay";
++};
++
++/*
++ * HS USB gadget.  Like the Dream, motus uses the integrated PHY; the
++ * stock usb_config_gpio() muxes the ULPI bus on gpios 111-121 to
++ * function 1 at init (pull-downs in sleep: not modeled yet).  The
++ * phy-init-sequence raises the TX amplitude to 400 mV (eye-diagram
++ * compliance, same workaround in both stock hsusb and the Dream).
++ */
++&usb {
++	qcom,phy-init-sequence = <0x40 0x31>, <0x1d 0x0d>, <0x1d 0x10>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&motus_ulpi_default>;
++	status = "okay";
++};
++
++&pcom_vreg {
++	regulators {
++		/*
++		 * Yes, really: the Backflip's microSD slot runs off the
++		 * PM7500 rail named "wlan" (msm_sdcc1_setup_power fetches
++		 * vreg "wlan" for pdev id 1, 2850 mV).  The actual WiFi
++		 * module is powered by GPIOs, see wifi_pwrseq above.
++		 */
++		vreg_wlan: wlan {
++			regulator-min-microvolt = <2850000>;
++			regulator-max-microvolt = <2850000>;
++		};
++	};
++};
++
++/* the microSD slot; card detect is not mapped yet, so it is polled */
++&sdc1 {
++	vmmc-supply = <&vreg_wlan>;
++	broken-cd;
++	pinctrl-names = "default";
++	pinctrl-0 = <&motus_sdc1_default>;
++	status = "okay";
++};
++
++/* BCM4325 combo chip on SDCC2, handled by b43 (SDIO id 0x431c) */
++&sdc2 {
++	vmmc-supply = <&reg_wlan>;
++	non-removable;
++	cap-sdio-irq;
++	keep-power-in-suspend;
++	mmc-pwrseq = <&wifi_pwrseq>;
++	/* the card's ALERTn is a TLMM pin, not the PL180's DAT1 */
++	sdio-irq-gpios = <&gpio 19 IRQ_TYPE_EDGE_FALLING>;
++	bus-width = <4>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&motus_sdc2_default>;
++	status = "okay";
++};
++
++&i2c {
++	pinctrl-names = "default", "gpio";
++	pinctrl-0 = <&i2c_default>;
++	pinctrl-1 = <&i2c_gpio>;
++	scl-gpios = <&gpio 60 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
++	sda-gpios = <&gpio 61 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
++	clock-frequency = <100000>;
++	status = "okay";
++
++	/*
++	 * Volume, camera and the slide-out QWERTY.  The stock kernel reports
++	 * the raw event numbers (row * 10 + column + 1); the key names are
++	 * Android's adp5588_motus.kl.
++	 */
++	keypad@34 {
++		compatible = "adi,adp5588";
++		reg = <0x34>;
++		interrupts-extended = <&gpio 21 IRQ_TYPE_EDGE_FALLING>;
++		keypad,num-rows = <8>;
++		keypad,num-columns = <7>;
++		linux,keymap = <
++			MATRIX_KEY(1, 0, KEY_I)	/* 11 */
++			MATRIX_KEY(1, 1, KEY_G)	/* 12 */
++			MATRIX_KEY(1, 2, KEY_A)	/* 13 */
++			MATRIX_KEY(1, 3, KEY_X)	/* 14 */
++			MATRIX_KEY(1, 4, KEY_COMMA)	/* 15 */
++			MATRIX_KEY(1, 5, KEY_LEFTALT)	/* 16 */
++			MATRIX_KEY(1, 6, KEY_LEFT)	/* 17 */
++			MATRIX_KEY(2, 0, KEY_S)	/* 21 */
++			MATRIX_KEY(2, 1, KEY_Q)	/* 22 */
++			MATRIX_KEY(2, 2, KEY_W)	/* 23 */
++			MATRIX_KEY(2, 3, KEY_E)	/* 24 */
++			MATRIX_KEY(2, 4, KEY_M)	/* 25 */
++			MATRIX_KEY(2, 5, KEY_P)	/* 26 */
++			MATRIX_KEY(2, 6, KEY_EMAIL)	/* 27 */
++			MATRIX_KEY(3, 0, KEY_CAMERA)	/* 31 */
++			MATRIX_KEY(3, 1, KEY_H)	/* 32 */
++			MATRIX_KEY(3, 2, KEY_CAMERA_FOCUS)	/* 33 */
++			MATRIX_KEY(3, 3, KEY_C)	/* 34 */
++			MATRIX_KEY(3, 4, KEY_DOT)	/* 35 */
++			MATRIX_KEY(3, 5, KEY_MENU)	/* 36 */
++			MATRIX_KEY(3, 6, KEY_ENTER)	/* 37 */
++			MATRIX_KEY(4, 0, KEY_D)	/* 41 */
++			MATRIX_KEY(4, 1, KEY_L)	/* 42 */
++			MATRIX_KEY(4, 2, KEY_LEFTSHIFT)	/* 43 */
++			MATRIX_KEY(4, 3, KEY_N)	/* 44 */
++			MATRIX_KEY(4, 4, KEY_T)	/* 45 */
++			MATRIX_KEY(4, 5, KEY_O)	/* 46 */
++			MATRIX_KEY(4, 6, KEY_UP)	/* 47 */
++			MATRIX_KEY(5, 0, KEY_VOLUMEDOWN)	/* 51 */
++			MATRIX_KEY(5, 1, KEY_J)	/* 52 */
++			MATRIX_KEY(5, 2, KEY_VOLUMEUP)	/* 53 */
++			MATRIX_KEY(5, 3, KEY_V)	/* 54 */
++			MATRIX_KEY(5, 4, KEY_Y)	/* 55 */
++			MATRIX_KEY(5, 5, KEY_HOME)	/* 56 */
++			MATRIX_KEY(5, 6, KEY_WWW)	/* 57 */
++			MATRIX_KEY(6, 0, KEY_F)	/* 61 */
++			MATRIX_KEY(6, 1, KEY_SEARCH)	/* 62 */
++			MATRIX_KEY(6, 2, KEY_Z)	/* 63 */
++			MATRIX_KEY(6, 3, KEY_DOWN)	/* 64 */
++			MATRIX_KEY(6, 4, KEY_U)	/* 65 */
++			MATRIX_KEY(6, 5, KEY_R)	/* 66 */
++			MATRIX_KEY(6, 6, KEY_RIGHT)	/* 67 */
++			MATRIX_KEY(7, 0, KEY_RIGHTALT)	/* 71 */
++			MATRIX_KEY(7, 1, KEY_K)	/* 72 */
++			MATRIX_KEY(7, 2, KEY_SPACE)	/* 73 */
++			MATRIX_KEY(7, 3, KEY_B)	/* 74 */
++			MATRIX_KEY(7, 4, KEY_ENTER)	/* 75 */
++			MATRIX_KEY(7, 5, KEY_BACK)	/* 76 */
++			MATRIX_KEY(7, 6, KEY_BACKSPACE)	/* 77 */
++		>;
++	};
++
++	/*
++	 * LIS331DLH accelerometer, polled by the stock driver (no data
++	 * ready wired to the SoC).  The stock axis map swaps X/Y and
++	 * negates the swapped X: board-x = -chip-y, board-y = chip-x,
++	 * board-z = chip-z.
++	 */
++	accelerometer@18 {
++		compatible = "st,lis331dlh-accel";
++		reg = <0x18>;
++		mount-matrix = "0", "-1", "0",
++			       "1",  "0", "0",
++			       "0",  "0", "1";
++	};
++
++	/* AK8973 compass, data-ready on gpio 58, reset on gpio 57 */
++	magnetometer@1c {
++		compatible = "akm,ak8973";
++		reg = <0x1c>;
++		interrupts-extended = <&gpio 58 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&gpio 57 GPIO_ACTIVE_LOW>;
++	};
++
++	/* TI bq27505 fuel gauge (legacy-command family, like bq27500) */
++	battery@55 {
++		compatible = "ti,bq27505";
++		reg = <0x55>;
++	};
++
++	/*
++	 * LM3535 panel backlight (bank A) + ambient light sensor;
++	 * INT/ALSF open-drain interrupt on gpio 31, E1B shared with
++	 * the camera strobe path later. Board calibration comes from
++	 * the factory set built into the driver; resistor/boundaries
++	 * documented here for the record.
++	 */
++	backlight@38 {
++		compatible = "ti,lm3535";
++		reg = <0x38>;
++		interrupts-extended = <&gpio 31 IRQ_TYPE_EDGE_FALLING>;
++	};
++
++	/*
++	 * Front capacitive touchscreen: Key08/Q5100 (i2c 0x11). INT is
++	 * level-low on gpio 41, reset is active-low on gpio 84. The chip
++	 * also reports the keyboard slide switch (SW_LID) in its message
++	 * stream; the rear trackpad is a sibling minipad at 0x54.
++	 */
++	touchscreen@11 {
++		compatible = "motorola,key08";
++		reg = <0x11>;
++		interrupts-extended = <&gpio 41 IRQ_TYPE_LEVEL_LOW>;
++		reset-gpios = <&gpio 84 GPIO_ACTIVE_HIGH>;
++		touchscreen-size-x = <320>;
++		touchscreen-size-y = <480>;
++	};
++
++	/*
++	 * Micron MT9P012 5 MP Bayer camera (parallel into the MSM VFE).
++	 * Probe only for now: power, MCLK and model id.
++	 */
++	camera@36 {
++		compatible = "micron,mt9p012";
++		reg = <0x36>;
++		reset-gpios = <&gpio 99 GPIO_ACTIVE_HIGH>;
++		powerdown-gpios = <&gpio 98 GPIO_ACTIVE_HIGH>;
++		clocks = <&pcom_clk PCOM_VFE_CLK>;
++		clock-frequency = <24000000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&motus_cam_default>;
++	};
++
++	/*
++	 * LM3535 backlight is now a driver (0006). Still to be written
++	 * up as mainline drivers from the stock sources, listed with
++	 * the constants they will need (all from board-mot.h /
++	 * board-mot-7x01a.c):
++	 *
++	 * touchscreen@11 - Motorola/Quantum "key08" slide PCB: capacitive
++	 *   touchscreen + keyboard-flip slider (SW_LID), irq gpio 41; the
++	 *   stock driver also speaks to a second client at 0x5f for the
++	 *   button backlight.  drivers/input/touchscreen/key08.c, 2430
++	 *   lines, also the minipad variant at 0x54 (irq gpio 83).
++	 *
++	 * proximity - Osram SFH7743, NOT on i2c: bit-banged, enable gpio
++	 *   16, interrupt gpio 29 (drivers/input/misc/sfh7743.c plus the
++	 *   msm low-level half in msm-sfh7743.c).
++	 *
++	 * camera - Micron MT9P012 at 8-bit 0x6c behind the MSM camera
++	 *   mux (the mt9p012_* variants), needs the platform camera host
++	 *   first; see the decomp tree's camera/ folder.
++	 */
++};
++
++&tlmm {
++	/* sdcc_cfg_data: no pulls, 8 mA, the clock (56) at 16 mA */
++	motus_sdc1_default: motus-sdc1-default-state {
++		clk-pins {
++			pins = "gpio56";
++			function = "alt1";
++			bias-disable;
++			drive-strength = <16>;
++			output-enable;
++		};
++
++		data-pins {
++			pins = "gpio51", "gpio52", "gpio53", "gpio54", "gpio55";
++			function = "alt1";
++			bias-disable;
++			drive-strength = <8>;
++			output-enable;
++		};
++	};
++
++	/* Camera: MCLK on gpio 15 (alt1), sensor PWDN/RST on 98/99 */
++	motus_cam_default: motus-cam-default-state {
++		mclk-pins {
++			pins = "gpio15";
++			function = "alt1";
++			drive-strength = <16>;
++			bias-pull-down;
++			output-enable;
++		};
++
++		ctrl-pins {
++			pins = "gpio98", "gpio99";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-disable;
++		};
++	};
++
++	/* SFH7743 proximity: enable output (16), presence input (29, pull-up) */
++	motus_prox_default: motus-prox-default-state {
++		enable-pins {
++			pins = "gpio16";
++			function = "gpio";
++			drive-strength = <2>;
++			output-low;
++		};
++
++		sense-pins {
++			pins = "gpio29";
++			function = "gpio";
++			bias-pull-up;
++			input-enable;
++		};
++	};
++
++	/* SDC2: cmd/dat with pull-ups, the clock left off (67 unused) */
++	motus_sdc2_default: motus-sdc2-default-state {
++		csdet-pins {
++			pins = "gpio62";
++			function = "alt2";
++			bias-pull-up;
++			drive-strength = <8>;
++			output-enable;
++		};
++
++		cmd-pins {
++			pins = "gpio63";
++			function = "alt2";
++			bias-pull-up;
++			drive-strength = <8>;
++			output-enable;
++		};
++
++		data-pins {
++			pins = "gpio64", "gpio65", "gpio66", "gpio67";
++			function = "alt2";
++			bias-pull-up;
++			drive-strength = <8>;
++			output-enable;
++		};
++
++		/* WLAN_HOST_IRQ: plain input, pulled up (stock GPIO_CFG(19,...)) */
++		irq-pins {
++			pins = "gpio19";
++			function = "gpio";
++			bias-pull-up;
++		};
++	};
++
++	/* usb_gpio_lpm_config: the ULPI bus (111-121) at function 1 */
++	motus_ulpi_default: motus-ulpi-default-state {
++		pins = "gpio111", "gpio112", "gpio113", "gpio114",
++		       "gpio115", "gpio116", "gpio117", "gpio118",
++		       "gpio119", "gpio120", "gpio121";
++		function = "alt1";
++		bias-disable;
++		drive-strength = <8>;
++	};
++};

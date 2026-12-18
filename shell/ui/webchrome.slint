@@ -1,0 +1,342 @@
+// Cheip Web: the browser's native parts. The page is drawn by the WebKit
+// engine (a Wayland window, see WlView); everything around it is the
+// shell's own: the bar at the bottom (one thumb away), the address field
+// with the shell keyboard and suggestions, the tabs, the menu
+import { Theme } from "theme.slint";
+import { WebG, WebTab, Shell, AppOpts, ShareG } from "data.slint";
+import { Icon, Icons, Field, Switch, BottomSheet } from "components.slint";
+
+component BarButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 48px; height: 48px; border-radius: 24px;
+    background: ta.pressed && root.enabled ? Theme.on-surface.with-alpha(0.1) : transparent;
+    Icon { d: root.icon; size: 22px; tint: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(0.3); }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// The bar under the page: back, address (tap to type), tabs, menu
+export component WebBar inherits Rectangle {
+    height: 64px;
+    background: Theme.container;
+    // loading line along the top edge
+    Rectangle {
+        y: 0; height: 2px; width: parent.width * (WebG.loading ? max(0.05, WebG.progress) : 0);
+        background: Theme.primary;
+        animate width { duration: 250ms; easing: Theme.ease; }
+    }
+    BarButton { x: 4px; y: 8px; icon: Icons.back; enabled: WebG.can-back; clicked => { WebG.back(); } }
+    // the address pill
+    Rectangle {
+        x: 56px; y: 10px; width: parent.width - 56px - 108px; height: 44px; border-radius: 22px;
+        background: ap.pressed ? Theme.container-highest : Theme.container-high;
+        animate background { duration: Theme.fast; }
+        Icon { x: 14px; d: WebG.secure ? Icons.lock-f : Icons.info; size: 16px; tint: Theme.on-surface-variant; }
+        Text {
+            x: 38px; width: parent.width - 52px - (WebG.lite ? 22px : 0px); height: parent.height;
+            text: WebG.loading && WebG.title == "" ? @tr("Loading…") : (WebG.host != "" ? WebG.host : @tr("Search or type an address"));
+            color: WebG.host != "" ? Theme.on-surface : Theme.on-surface-variant;
+            font-family: Theme.body; font-size: 15px; vertical-alignment: center; overflow: elide;
+        }
+        if WebG.lite: Icon { x: parent.width - 30px; d: Icons.leaf-f; size: 16px; tint: Theme.primary; }
+        ap := TouchArea { clicked => { WebG.editing = true; } }
+    }
+    // tabs: the count in a rounded square
+    Rectangle {
+        x: parent.width - 104px; y: 8px; width: 48px; height: 48px; border-radius: 24px;
+        background: tb.pressed ? Theme.on-surface.with-alpha(0.1) : transparent;
+        Rectangle {
+            width: 24px; height: 24px; border-radius: 7px; border-width: 2px; border-color: Theme.on-surface;
+            Text { text: WebG.tabs.length > 99 ? ":D" : WebG.tabs.length; color: Theme.on-surface; font-family: Theme.body; font-size: 12px; font-weight: 700; }
+        }
+        tb := TouchArea { clicked => { WebG.tabs-open = true; } }
+    }
+    BarButton { x: parent.width - 52px; y: 8px; icon: Icons.more; clicked => { WebG.menu-open = true; } }
+}
+
+// A tablet (or any wide screen): the browser as on a computer. A strip of
+// tabs on top, each with its close button, then back, forward, reload, the
+// address and the menu. The page gets everything under it
+export component WebTop inherits Rectangle {
+    height: 92px;
+    background: Theme.container;
+    // widest a tab gets; they shrink together when many are open
+    property <length> tw: max(96px, min(240px, (root.width - 16px - 52px) / max(1, WebG.tabs.length)));
+    Flickable {
+        x: 8px; y: 6px; width: root.width - 16px - 48px; height: 38px;
+        viewport-width: max(self.width, WebG.tabs.length * root.tw);
+        for t[i] in WebG.tabs: Rectangle {
+            x: i * root.tw; width: root.tw - 4px; height: 38px;
+            border-top-left-radius: 14px; border-top-right-radius: 14px;
+            background: i == WebG.cur ? Theme.surface : (tt.pressed ? Theme.container-highest : Theme.container-high);
+            Text {
+                x: 14px; width: parent.width - 14px - 36px; height: parent.height;
+                text: t.title != "" ? t.title : (t.host != "" ? t.host : @tr("New tab"));
+                color: i == WebG.cur ? Theme.on-surface : Theme.on-surface-variant;
+                font-family: Theme.body; font-size: 13px; font-weight: i == WebG.cur ? 600 : 400;
+                vertical-alignment: center; overflow: elide;
+            }
+            tt := TouchArea { clicked => { WebG.select(i); } }
+            Rectangle {
+                x: parent.width - 34px; y: 4px; width: 30px; height: 30px; border-radius: 15px;
+                background: tx.pressed ? Theme.on-surface.with-alpha(0.12) : transparent;
+                Icon { d: Icons.close; size: 14px; tint: Theme.on-surface-variant; }
+                tx := TouchArea { clicked => { WebG.close(i); } }
+            }
+        }
+    }
+    Rectangle {
+        x: root.width - 48px; y: 5px; width: 40px; height: 40px; border-radius: 20px;
+        background: np.pressed ? Theme.on-surface.with-alpha(0.1) : transparent;
+        Icon { d: Icons.plus; size: 20px; tint: Theme.on-surface; }
+        np := TouchArea { clicked => { WebG.new-tab(); } }
+    }
+    // the toolbar, on the page's own colour so the chosen tab joins it
+    Rectangle {
+        y: 44px; height: 48px; background: Theme.surface;
+        BarButton { x: 4px; y: 0px; icon: Icons.back; enabled: WebG.can-back; clicked => { WebG.back(); } }
+        BarButton { x: 52px; y: 0px; icon: Icons.forward; enabled: WebG.can-forward; clicked => { WebG.forward(); } }
+        BarButton { x: 100px; y: 0px; icon: WebG.loading ? Icons.close : Icons.refresh; clicked => { if (WebG.loading) { WebG.stop(); } else { WebG.reload(); } } }
+        Rectangle {
+            x: 152px; y: 5px; width: parent.width - 152px - 60px; height: 38px; border-radius: 19px;
+            background: ad.pressed ? Theme.container-highest : Theme.container-high;
+            Icon { x: 14px; d: WebG.secure ? Icons.lock-f : Icons.info; size: 15px; tint: Theme.on-surface-variant; }
+            Text {
+                x: 38px; width: parent.width - 52px; height: parent.height;
+                text: WebG.loading && WebG.title == "" ? @tr("Loading…") : (WebG.url != "" ? WebG.url : @tr("Search or type an address"));
+                color: WebG.url != "" ? Theme.on-surface : Theme.on-surface-variant;
+                font-family: Theme.body; font-size: 14px; vertical-alignment: center; overflow: elide;
+            }
+            ad := TouchArea { clicked => { WebG.editing = true; } }
+        }
+        BarButton { x: parent.width - 52px; y: 0px; icon: Icons.more; clicked => { WebG.menu-open = true; } }
+        Rectangle {
+            y: parent.height - 2px; height: 2px; width: parent.width * (WebG.loading ? max(0.05, WebG.progress) : 0);
+            background: Theme.primary;
+            animate width { duration: 250ms; easing: Theme.ease; }
+        }
+    }
+}
+
+// Typing an address: the field on top, suggestions under it
+export component WebAddress inherits Rectangle {
+    background: Theme.surface;
+    TouchArea { }
+    // the address selected, so typing replaces it (as in Chrome)
+    init => { f.text = WebG.url; f.focus-it(); f.select-all-text(); WebG.typed(""); }
+    Rectangle {
+        x: 8px; y: 34px; width: 48px; height: 48px; border-radius: 24px;
+        background: cb.pressed ? Theme.on-surface.with-alpha(0.1) : transparent;
+        Icon { d: Icons.back; size: 22px; tint: Theme.on-surface; }
+        cb := TouchArea { clicked => { WebG.editing = false; } }
+    }
+    f := Field {
+        x: 60px; y: 32px; width: parent.width - 72px; height: 52px;
+        placeholder: @tr("Search or type an address");
+        kind: InputType.text;
+        edited(t) => { WebG.typed(t); }
+        accepted(t) => { WebG.editing = false; WebG.go(t); }
+    }
+    // the bookmarks bar: tap to open, hold to remove
+    property <length> bm-h: WebG.bookmarks.length > 0 ? 52px : 0px;
+    if WebG.bookmarks.length > 0: Flickable {
+        x: 0; y: 92px; width: parent.width; height: 48px;
+        viewport-width: bmrow.preferred-width + 24px;
+        bmrow := HorizontalLayout {
+            x: 12px; height: 40px; y: 4px; spacing: 8px;
+            for b[i] in WebG.bookmarks: Rectangle {
+                width: min(180px, bt.preferred-width + 48px); border-radius: 20px;
+                background: bta.pressed ? Theme.secondary-container.darker(0.1) : Theme.secondary-container;
+                Icon { x: 12px; d: Icons.star-f; size: 16px; tint: Theme.on-secondary-container; }
+                bt := Text { x: 34px; width: parent.width - 46px; text: b.title; color: Theme.on-secondary-container; font-family: Theme.body; font-size: 14px; font-weight: 500; vertical-alignment: center; overflow: elide; height: parent.height; }
+                bta := TouchArea {
+                    property <bool> long: false;
+                    pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.long = false; } }
+                    clicked => { if (!self.long) { WebG.editing = false; WebG.go(b.url); } }
+                }
+                Timer { interval: 600ms; running: bta.pressed && !bta.long; triggered => { bta.long = true; WebG.remove-bookmark(i); } }
+            }
+        }
+    }
+    Flickable {
+        y: 96px + root.bm-h; height: parent.height - self.y;
+        viewport-height: WebG.suggestions.length * 64px + 16px;
+        for s[i] in WebG.suggestions: Rectangle {
+            y: i * 64px; height: 64px; width: parent.width;
+            background: st.pressed ? Theme.on-surface.with-alpha(0.08) : transparent;
+            Rectangle {
+                x: 20px; y: 12px; width: 40px; height: 40px; border-radius: 20px; background: Theme.container-high;
+                Icon { d: s.url == "" ? Icons.search : Icons.history; size: 20px; tint: Theme.on-surface-variant; }
+            }
+            Text { x: 76px; y: 12px; width: parent.width - 96px; text: s.title; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; overflow: elide; }
+            Text { x: 76px; y: 36px; width: parent.width - 96px; text: s.host; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; overflow: elide; }
+            st := TouchArea { clicked => { WebG.editing = false; WebG.go(s.url == "" ? s.title : s.url); } }
+        }
+    }
+}
+
+// Open tabs as cards, a new tab button
+export component WebTabs inherits Rectangle {
+    background: Theme.surface;
+    TouchArea { }
+    Text { x: 24px; y: 40px; text: WebG.tabs.length == 1 ? @tr("1 tab") : WebG.tabs.length + @tr(" tabs"); color: Theme.on-surface; font-family: Theme.display; font-size: 26px; font-weight: 500; }
+    Rectangle {
+        x: parent.width - 64px; y: 32px; width: 48px; height: 48px; border-radius: 24px;
+        background: dn.pressed ? Theme.on-surface.with-alpha(0.1) : transparent;
+        Icon { d: Icons.check; size: 22px; tint: Theme.on-surface; }
+        dn := TouchArea { clicked => { WebG.tabs-open = false; } }
+    }
+    property <length> cw: (root.width - 44px) / 2;
+    Flickable {
+        y: 96px; height: parent.height - 96px - 88px;
+        viewport-height: ceil(WebG.tabs.length / 2) * 172px + 12px;
+        for t[i] in WebG.tabs: Rectangle {
+            x: 16px + mod(i, 2) * (root.cw + 12px); y: floor(i / 2) * 172px;
+            width: root.cw; height: 160px; border-radius: 22px;
+            background: i == WebG.cur ? Theme.primary-container : Theme.container-high;
+            border-width: i == WebG.cur ? 2px : 0px; border-color: Theme.primary;
+            Text { x: 14px; y: 14px; width: parent.width - 52px; text: t.host; color: i == WebG.cur ? Theme.on-primary-container : Theme.on-surface-variant; font-family: Theme.body; font-size: 12px; overflow: elide; }
+            Text { x: 14px; y: 40px; width: parent.width - 28px; height: 100px; text: t.title; color: i == WebG.cur ? Theme.on-primary-container : Theme.on-surface; font-family: Theme.body; font-size: 15px; font-weight: 500; wrap: word-wrap; overflow: elide; }
+            TouchArea { clicked => { WebG.select(i); WebG.tabs-open = false; } }
+            Rectangle {
+                x: parent.width - 44px; y: 4px; width: 40px; height: 40px; border-radius: 20px;
+                background: xc.pressed ? Theme.on-surface.with-alpha(0.1) : transparent;
+                Icon { d: Icons.close; size: 18px; tint: i == WebG.cur ? Theme.on-primary-container : Theme.on-surface-variant; }
+                xc := TouchArea { clicked => { WebG.close(i); } }
+            }
+        }
+    }
+    Rectangle {
+        x: (parent.width - 200px) / 2; y: parent.height - 76px; width: 200px; height: 56px; border-radius: 28px;
+        background: nt.pressed ? Theme.primary.darker(0.15) : Theme.primary;
+        HorizontalLayout {
+            alignment: center; spacing: 8px;
+            Icon { d: Icons.plus; size: 22px; tint: Theme.on-primary; y: 17px; }
+            Text { text: @tr("New tab"); color: Theme.on-primary; font-family: Theme.body; font-size: 16px; font-weight: 600; vertical-alignment: center; }
+        }
+        nt := TouchArea { clicked => { WebG.tabs-open = false; WebG.new-tab(); } }
+    }
+}
+
+component MenuRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 56px;
+    background: ta.pressed && root.enabled ? Theme.on-surface.with-alpha(0.08) : transparent;
+    Icon { x: 24px; d: root.icon; size: 22px; tint: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(0.3); }
+    Text { x: 64px; text: root.label; color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(0.3); font-family: Theme.body; font-size: 16px; vertical-alignment: center; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component BarRound inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 56px; border-radius: 28px;
+    background: ta.pressed && root.enabled ? Theme.container-highest : Theme.container-high;
+    Icon { d: root.icon; size: 22px; tint: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(0.3); }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// The menu: a sheet from the bottom
+export component WebMenu inherits Rectangle {
+    // swipe it down or tap outside to close
+    BottomSheet {
+        width: root.width; height: root.height;
+        open: true;
+        sheet-height: col.preferred-height + 34px;
+        closed => { WebG.menu-open = false; }
+        col := VerticalLayout {
+            y: 22px; height: self.preferred-height;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; spacing: 8px; height: 64px;
+                BarRound { icon: Icons.back; enabled: WebG.can-back; clicked => { WebG.menu-open = false; WebG.back(); } }
+                BarRound { icon: Icons.forward; enabled: WebG.can-forward; clicked => { WebG.menu-open = false; WebG.forward(); } }
+                BarRound { icon: WebG.loading ? Icons.close : Icons.refresh; clicked => { WebG.menu-open = false; if (WebG.loading) { WebG.stop(); } else { WebG.reload(); } } }
+                BarRound { icon: Icons.plus; clicked => { WebG.menu-open = false; WebG.new-tab(); } }
+            }
+            Rectangle {
+                height: 76px;
+                Rectangle {
+                    x: 16px; width: parent.width - 32px; height: 68px; border-radius: 22px;
+                    background: WebG.lite ? Theme.primary-container : Theme.container-high;
+                    Icon { x: 16px; d: Icons.leaf-f; size: 22px; tint: WebG.lite ? Theme.on-primary-container : Theme.on-surface-variant; }
+                    Text { x: 52px; y: 12px; text: @tr("Lite"); color: WebG.lite ? Theme.on-primary-container : Theme.on-surface; font-family: Theme.body; font-size: 16px; font-weight: 600; }
+                    Text { x: 52px; y: 36px; width: parent.width - 130px; text: @tr("No ads, no trackers, faster pages"); color: WebG.lite ? Theme.on-primary-container : Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; overflow: elide; }
+                    Switch { x: parent.width - 64px; on: WebG.lite; toggled(v) => { WebG.set-lite(v); } }
+                }
+            }
+            MenuRow { icon: WebG.bookmarked ? Icons.star-f : Icons.star; label: WebG.bookmarked ? @tr("Remove bookmark") : @tr("Add to bookmarks"); enabled: WebG.url != ""; clicked => { WebG.menu-open = false; WebG.toggle-bookmark(); } }
+            MenuRow { icon: Icons.share; label: @tr("Share"); enabled: WebG.url != ""; clicked => { WebG.menu-open = false; ShareG.share(WebG.title, WebG.url); } }
+            MenuRow { icon: Icons.plus; label: @tr("Add to home screen"); enabled: WebG.url != ""; clicked => { WebG.menu-open = false; WebG.home-sheet = true; } }
+            MenuRow { icon: Icons.home; label: @tr("Start page"); clicked => { WebG.menu-open = false; WebG.copy-link(); } }
+            MenuRow { icon: Icons.tabs; label: @tr("Tabs"); clicked => { WebG.menu-open = false; WebG.tabs-open = true; } }
+            MenuRow { icon: Icons.gear; label: @tr("Settings"); clicked => { WebG.menu-open = false; AppOpts.show("browser"); } }
+        }
+    }
+}
+
+
+// Add to home screen: the name (the page title to start) and the icon, the
+// site's own or one of a few glyphs
+export component WebHomeSheet inherits Rectangle {
+    property <string> glyph: "";
+    background: #00000080;
+    TouchArea { clicked => { WebG.home-sheet = false; } }
+    card := Rectangle {
+        x: 16px; width: root.width - 32px; height: 300px;
+        y: max(40px, (root.height - self.height) / 2 - 60px);
+        border-radius: 28px; background: Theme.container-high;
+        TouchArea { }
+        Text { x: 24px; y: 22px; text: @tr("Add to home screen"); color: Theme.on-surface; font-family: Theme.display; font-size: 22px; font-weight: 500; }
+        f := Field { x: 20px; y: 66px; width: parent.width - 40px; text: WebG.title != "" ? WebG.title : WebG.host; placeholder: @tr("Name"); }
+        Text { x: 24px; y: 134px; text: @tr("Icon"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; font-weight: 600; }
+        HorizontalLayout {
+            x: 20px; y: 156px; width: parent.width - 40px; height: 52px; spacing: 6px;
+            for g in [{ k: "", d: Icons.globe }, { k: "globe", d: Icons.globe-f }, { k: "star", d: Icons.star-f }, { k: "music", d: Icons.music-f }, { k: "video", d: Icons.video-f }, { k: "message", d: Icons.message-f }, { k: "doc", d: Icons.doc-f }]: Rectangle {
+                border-radius: 16px;
+                background: root.glyph == g.k ? Theme.primary-container : Theme.container-highest;
+                border-width: root.glyph == g.k ? 2px : 0px; border-color: Theme.primary;
+                Icon { d: g.d; size: 22px; tint: root.glyph == g.k ? Theme.on-primary-container : Theme.on-surface-variant; }
+                if g.k == "": Text { y: parent.height - 14px; width: parent.width; text: @tr("Site"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 9px; horizontal-alignment: center; }
+                TouchArea { clicked => { root.glyph = g.k; } }
+            }
+        }
+        HorizontalLayout {
+            x: 20px; y: parent.height - 64px; width: parent.width - 40px; height: 44px; spacing: 8px; alignment: end;
+            Rectangle {
+                width: 100px; border-radius: 22px; background: cn.pressed ? Theme.state-pressed : transparent;
+                Text { text: @tr("Cancel"); color: Theme.primary; font-family: Theme.body; font-size: 15px; font-weight: 600; }
+                cn := TouchArea { clicked => { WebG.home-sheet = false; } }
+            }
+            Rectangle {
+                width: 100px; border-radius: 22px; background: ad.pressed ? Theme.primary.darker(0.15) : Theme.primary;
+                Text { text: @tr("Add"); color: Theme.on-primary; font-family: Theme.body; font-size: 15px; font-weight: 600; }
+                ad := TouchArea { clicked => { WebG.home-sheet = false; WebG.add-home(f.text, root.glyph); } }
+            }
+        }
+    }
+}
+
+// Over the page while text is selected: as Android's floating bar
+export component WebSelBar inherits Rectangle {
+    width: row.preferred-width + 16px; height: 48px; border-radius: 24px;
+    background: Theme.container-highest;
+    drop-shadow-blur: 12px; drop-shadow-color: #00000060; drop-shadow-offset-y: 2px;
+    row := HorizontalLayout {
+        x: 8px; spacing: 2px;
+        for b[i] in [{ t: "Copy" }, { t: "Select all" }, { t: "Search" }]: Rectangle {
+            width: lbl.preferred-width + 28px; border-radius: 20px;
+            background: ta.pressed ? Theme.state-pressed : transparent;
+            lbl := Text { text: b.t; color: Theme.on-surface; font-family: Theme.body; font-size: 15px; font-weight: 600; }
+            ta := TouchArea {
+                clicked => {
+                    if (i == 0) { WebG.sel-copy(); } else if (i == 1) { WebG.sel-all(); } else { WebG.sel-search(); }
+                }
+            }
+        }
+    }
+}

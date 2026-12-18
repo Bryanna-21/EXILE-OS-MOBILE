@@ -1,0 +1,560 @@
+import { Theme } from "theme.slint";
+import { Clock, Sys, AlarmRow, CityRow, LapRow } from "data.slint";
+import { Icon, Icons, Shapes, StatusBar, RoundButton, PillButton, Switch, Fab, NavBar, Chip, Field, AppGear } from "components.slint";
+
+// Arco di avanzamento, parte da ore 12 in senso orario. Viewbox 0..100.
+component Arc inherits Path {
+    in property <float> progress;
+    in property <float> r: 44;
+    property <float> p: clamp(root.progress, 0.0001, 0.9999);
+    property <angle> a: root.p * 360deg;
+    viewbox-width: 100; viewbox-height: 100;
+    fill: transparent;
+    stroke-line-cap: round;
+    commands: "M 50 " + (50 - root.r) + " A " + root.r + " " + root.r + " 0 " + (root.p > 0.5 ? "1" : "0") + " 1 " + (50 + root.r * sin(root.a)) + " " + (50 - root.r * cos(root.a));
+}
+
+// ---------- Sveglie ----------
+component AlarmCard inherits Rectangle {
+    in property <AlarmRow> alarm;
+    property <bool> open: false;
+    height: root.open ? 196px : 132px;
+    border-radius: 28px;
+    background: root.alarm.on ? Theme.primary-container.mix(Theme.container-high, 0.35) : Theme.container-high;
+    animate height { duration: 420ms; easing: spring(0.3); }
+    animate background { duration: 260ms; }
+    clip: true;
+    TouchArea { clicked => { root.open = !root.open; } }
+    Text {
+        x: 22px; y: 12px;
+        text: root.alarm.label != "" ? root.alarm.label : @tr("Alarm");
+        color: Theme.on-surface-variant; font-family: Theme.body; font-size: 14px;
+    }
+    Text {
+        x: 20px; y: 30px;
+        text: root.alarm.time;
+        color: root.alarm.on ? Theme.on-primary-container : Theme.on-surface-variant;
+        font-family: Theme.display; font-weight: 500; font-size: 58px;
+        animate color { duration: 260ms; }
+    }
+    Text {
+        x: 22px; y: 100px;
+        text: root.alarm.on ? root.alarm.next : root.alarm.days;
+        color: Theme.on-surface-variant; font-family: Theme.body; font-size: 14px;
+    }
+    Switch {
+        x: parent.width - 72px; y: 50px; on: root.alarm.on;
+        toggled(v) => { Clock.alarm-toggle(root.alarm.id, v); }
+    }
+    // Giorni e cancella
+    HorizontalLayout {
+        x: 14px; y: 136px; width: parent.width - 28px; height: 40px; spacing: 4px;
+        for d[i] in [@tr("Monday" => "M"), @tr("Tuesday" => "T"), @tr("Wednesday" => "W"), @tr("Thursday" => "T"), @tr("Friday" => "F"), @tr("Saturday" => "S"), @tr("Sunday" => "S")]: Rectangle {
+            property <bool> sel: mod(floor(root.alarm.mask / pow(2, i)), 2) == 1;
+            width: 34px; height: 34px; border-radius: 17px;
+            background: sel ? Theme.primary : Theme.container-highest;
+            animate background { duration: 200ms; }
+            Text { text: d; color: sel ? Theme.on-primary : Theme.on-surface; font-family: Theme.body; font-size: 14px; font-weight: 600; }
+            TouchArea { clicked => { Clock.alarm-day(root.alarm.id, i); } }
+        }
+        Rectangle { }
+        RoundButton { size: 40px; icon: Icons.trash; tint: Theme.on-surface-variant; clicked => { Clock.alarm-delete(root.alarm.id); } }
+    }
+}
+
+// Selettore orario M3: quadrante con due anelli (24 ore) poi minuti
+export component TimePicker inherits Rectangle {
+    in-out property <int> hour: 7;
+    in-out property <int> minute: 0;
+    in-out property <bool> picking-min: false;
+    in property <bool> show-buttons: true;
+    callback done();
+    callback cancel();
+    border-radius: 28px;
+    background: Theme.container-high;
+    // wider than tall (a turned phone): the digits on the left, the dial on
+    // the right, both inside the height
+    property <bool> land: root.width > root.height * 1.15;
+    property <length> dial: root.land ? min(root.height - 32px, 260px, root.width - 260px) : min(root.width - 48px, 260px);
+    property <length> left-w: root.land ? root.width - root.dial - 32px : root.width;
+    Text {
+        x: 24px; y: 20px; text: @tr("Select time"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; font-weight: 600;
+    }
+    HorizontalLayout {
+        x: 0; width: root.left-w;
+        y: root.land ? (root.height - 80px) / 2 - 16px : 48px; height: 80px; alignment: center; spacing: 8px;
+        for f[i] in [root.hour, root.minute]: Rectangle {
+            property <bool> sel: (i == 1) == root.picking-min;
+            width: 104px; border-radius: 12px;
+            background: sel ? Theme.primary-container : Theme.container-highest;
+            animate background { duration: 200ms; }
+            Text {
+                text: (f < 10 ? "0" : "") + f;
+                color: sel ? Theme.on-primary-container : Theme.on-surface;
+                font-family: Theme.display; font-size: 54px; font-weight: 500;
+            }
+            TouchArea { clicked => { root.picking-min = i == 1; } }
+        }
+    }
+    dial := Rectangle {
+        x: root.land ? root.width - root.dial - 16px : (root.width - root.dial) / 2;
+        y: root.land ? (root.height - root.dial) / 2 : 148px; width: root.dial; height: root.dial;
+        border-radius: root.dial / 2; background: Theme.container-highest;
+        property <length> c: root.dial / 2;
+        // hand angle in "hour steps" (30deg each): minutes move one by one
+        property <float> sel-pos: root.picking-min ? root.minute / 5 : mod(root.hour, 12);
+        property <bool> inner: !root.picking-min && (root.hour == 0 || root.hour > 12);
+        property <length> rr: self.inner ? root.dial * 0.25 : root.dial * 0.38;
+        // lancetta
+        Path {
+            width: root.dial; height: root.dial;
+            viewbox-width: root.dial / 1px; viewbox-height: root.dial / 1px;
+            stroke: Theme.primary; stroke-width: 2px;
+            commands: "M " + dial.c / 1px + " " + dial.c / 1px + " L " + (dial.c + dial.rr * sin(dial.sel-pos * 30deg)) / 1px + " " + (dial.c - dial.rr * cos(dial.sel-pos * 30deg)) / 1px;
+        }
+        Rectangle { x: dial.c - 4px; y: dial.c - 4px; width: 8px; height: 8px; border-radius: 4px; background: Theme.primary; }
+        Rectangle {
+            x: dial.c + dial.rr * sin(dial.sel-pos * 30deg) - 22px; y: dial.c - dial.rr * cos(dial.sel-pos * 30deg) - 22px;
+            width: 44px; height: 44px; border-radius: 22px; background: Theme.primary;
+            animate x, y { duration: 300ms; easing: spring(0.3); }
+        }
+        // anello esterno
+        for k[i] in 12: Rectangle {
+            property <int> v: root.picking-min ? i * 5 : (i == 0 ? 12 : i);
+            property <bool> on: root.picking-min ? root.minute == i * 5 : (!dial.inner && mod(root.hour, 12) == i);
+            x: dial.c + root.dial * 0.38 * sin(i * 30deg) - 22px; y: dial.c - root.dial * 0.38 * cos(i * 30deg) - 22px;
+            width: 44px; height: 44px;
+            Text { text: root.picking-min ? ((v < 10 ? "0" : "") + v) : v; color: on ? Theme.on-primary : Theme.on-surface; font-family: Theme.body; font-size: 16px; font-weight: 500; }
+        }
+        // anello interno: 00 e 13..23
+        if !root.picking-min: Rectangle {
+            for k[i] in 12: Rectangle {
+                property <int> v: i == 0 ? 0 : i + 12;
+                property <bool> on: dial.inner && mod(root.hour, 12) == i;
+                x: dial.c + root.dial * 0.25 * sin(i * 30deg) - 18px; y: dial.c - root.dial * 0.25 * cos(i * 30deg) - 18px;
+                width: 36px; height: 36px;
+                Text { text: v == 0 ? "00" : v; color: on ? Theme.on-primary : Theme.on-surface-variant; font-family: Theme.body; font-size: 14px; }
+            }
+        }
+    }
+    // Tap or drag anywhere on the dial: hours snap to the ring under the
+    // finger (inner ring 13..00), minutes go one by one
+    TouchArea {
+        x: dial.x; y: dial.y; width: dial.width; height: dial.height;
+        function pick(px: length, py: length) {
+            let dx = px - dial.c;
+            let dy = py - dial.c;
+            let deg = mod(atan2(dx / 1px, -dy / 1px) / 1deg + 360, 360);
+            if (root.picking-min) {
+                root.minute = mod(round(deg / 6), 60);
+            } else {
+                let h = mod(round(deg / 30), 12);
+                let inner = sqrt(dx * dx / 1px / 1px + dy * dy / 1px / 1px) < root.dial / 1px * 0.315;
+                root.hour = inner ? (h == 0 ? 0 : h + 12) : (h == 0 ? 12 : h);
+            }
+        }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) { self.pick(self.mouse-x, self.mouse-y); }
+            if (ev.kind == PointerEventKind.up && !root.picking-min) { root.picking-min = true; }
+        }
+        moved => { self.pick(self.mouse-x, self.mouse-y); }
+    }
+    if root.show-buttons: HorizontalLayout {
+        x: 0; width: root.left-w;
+        y: root.height - 60px; height: 40px; padding-right: 16px; spacing: 8px; alignment: end;
+        PillButton { label: @tr("Cancel"); clicked => { root.cancel(); } }
+        PillButton { label: @tr("OK"); solid: true; clicked => { root.done(); } }
+    }
+}
+
+component AlarmsTab inherits Rectangle {
+    property <bool> picking: false;
+    Flickable {
+        y: 0; height: parent.height;
+        content-height: lst.preferred-height + 120px;
+        lst := VerticalLayout {
+            // landscape: the add button has its own column on the right
+            padding-left: 12px; padding-right: root.width > root.height ? 112px : 12px; spacing: 8px; alignment: start;
+            if Clock.alarms.length == 0: Text {
+                height: 200px; text: @tr("No alarms"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 16px;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            for a in Clock.alarms: AlarmCard { alarm: a; }
+        }
+    }
+    Fab {
+        // landscape: in the corner, off the alarm cards
+        x: parent.width > parent.height ? parent.width - self.width - 24px : (parent.width - self.width) / 2; y: parent.height - 112px; large: true; icon: Icons.plus;
+        clicked => { root.picking = true; tp.picking-min = false; }
+    }
+    if root.picking: Rectangle {
+        background: #00000080;
+        TouchArea { clicked => { root.picking = false; } }
+    }
+    tp := TimePicker {
+        width: min(parent.width - 32px, parent.width > parent.height ? 620px : 480px); x: (parent.width - self.width) / 2;
+        height: min(480px, parent.height - 24px);
+        y: root.picking ? (parent.height - self.height) / 2 : parent.height + 20px;
+        animate y { duration: 480ms; easing: spring(0.3); }
+        cancel => { root.picking = false; }
+        done => { root.picking = false; Clock.alarm-add(self.hour, self.minute, ""); }
+    }
+}
+
+// ---------- Orologio mondiale ----------
+component ClockTab inherits Rectangle {
+    // landscape: the clock on the left, the cities on the right
+    property <bool> land: root.width > root.height && root.height < 600px;
+    property <length> fw: root.land ? root.width * 0.42 : root.width;
+    property <length> fx: 0px;
+    // quadrante analogico espressivo
+    property <length> d: root.land ? min(root.fw - 60px, root.height - 140px, 190px) : min(root.width - 140px, 190px);
+    property <length> fy: root.land ? max(8px, (root.height - root.d - 92px) / 2) : 8px;
+    face := Rectangle {
+        x: root.fx + (root.fw - root.d) / 2; y: root.fy; width: root.d; height: root.d;
+        Path {
+            width: root.d; height: root.d;
+            commands: Shapes.cookie;
+            viewbox-width: 100; viewbox-height: 100;
+            fill: Theme.primary-container;
+        }
+        property <angle> mins: Sys.minutes.to-float() * 6deg;
+        property <angle> hrs: mod(Sys.hours.to-float(), 12) * 30deg + Sys.minutes.to-float() * 0.5deg;
+        // seconds hand: one step per second (animation-tick redrew the whole screen every frame)
+        property <int> sec: 0;
+        Timer { interval: 1s; running: true; triggered => { face.sec = mod(face.sec + 1, 60); } }
+        property <angle> secs: face.sec * 6deg;
+        property <length> c: root.d / 2;
+        // lancette disegnate come linee arrotondate
+        Path {
+            width: root.d; height: root.d;
+            viewbox-width: root.d / 1px; viewbox-height: root.d / 1px;
+            stroke: Theme.on-primary-container; stroke-width: 14px; stroke-line-cap: round;
+            commands: "M " + face.c / 1px + " " + face.c / 1px + " L " + (face.c + root.d * 0.2 * sin(face.hrs)) / 1px + " " + (face.c - root.d * 0.2 * cos(face.hrs)) / 1px;
+        }
+        Path {
+            width: root.d; height: root.d;
+            viewbox-width: root.d / 1px; viewbox-height: root.d / 1px;
+            stroke: Theme.primary; stroke-width: 10px; stroke-line-cap: round;
+            commands: "M " + face.c / 1px + " " + face.c / 1px + " L " + (face.c + root.d * 0.3 * sin(face.mins)) / 1px + " " + (face.c - root.d * 0.3 * cos(face.mins)) / 1px;
+        }
+        // secondi: pallino che gira sul bordo
+        Rectangle {
+            x: face.c + root.d * 0.36 * sin(face.secs) - 7px; y: face.c - root.d * 0.36 * cos(face.secs) - 7px;
+            width: 14px; height: 14px; border-radius: 7px; background: Theme.tertiary;
+        }
+        Rectangle { x: face.c - 6px; y: face.c - 6px; width: 12px; height: 12px; border-radius: 6px; background: Theme.on-primary-container; }
+    }
+    Text {
+        x: root.fx; y: root.fy + root.d + 14px; width: root.fw;
+        text: Sys.time; color: Theme.on-surface; font-family: Theme.display; font-size: 40px; font-weight: 500; horizontal-alignment: center;
+    }
+    Text {
+        x: root.fx + 12px; y: root.fy + root.d + 62px; width: root.fw - 24px;
+        text: Sys.date + ", " + Clock.local-city; overflow: elide; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 15px; horizontal-alignment: center;
+        // tap: choose the phone's own city / time zone
+        TouchArea { clicked => { Clock.city-mode = 1; Clock.city-search(""); Clock.city-picking = true; } }
+    }
+    list := Flickable {
+        x: root.land ? root.fw : 0px; width: root.land ? root.width - root.fw : root.width;
+        y: root.land ? 8px : root.d + 96px; height: parent.height - self.y - (root.land ? 8px : 0px);
+        content-height: cl.preferred-height + 16px;
+        cl := VerticalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 2px; alignment: start;
+            for c[i] in Clock.cities: card := Rectangle {
+                height: 84px;
+                border-top-left-radius: i == 0 ? 28px : 6px; border-top-right-radius: i == 0 ? 28px : 6px;
+                border-bottom-left-radius: i == Clock.cities.length - 1 ? 28px : 6px; border-bottom-right-radius: i == Clock.cities.length - 1 ? 28px : 6px;
+                // the phone's own zone first, in the theme colour, not removable
+                background: i == 0 && c.home ? Theme.primary-container : Theme.container-high;
+                property <color> ink: i == 0 && c.home ? Theme.on-primary-container : Theme.on-surface;
+                property <length> right: c.home ? 20px : 64px;
+                VerticalLayout {
+                    x: 22px; width: card.width - 22px - card.right - 120px; alignment: center; spacing: 2px;
+                    Text { text: c.city; overflow: elide; color: card.ink; font-family: Theme.body; font-size: 18px; font-weight: 500; }
+                    Text { text: c.diff; overflow: elide; color: card.ink.with-alpha(0.75); font-family: Theme.body; font-size: 14px; }
+                }
+                Icon { x: parent.width - parent.right - 118px; d: c.night ? Icons.moon-f : Icons.sun-f; size: 20px; tint: c.night ? Theme.tertiary : Theme.primary; }
+                Text { x: parent.width - self.width - parent.right; height: parent.height; vertical-alignment: center; text: c.time; color: parent.ink; font-family: Theme.display; font-size: 34px; font-weight: 500; }
+                if !c.home: Rectangle {
+                    x: parent.width - 54px; y: (parent.height - 44px) / 2; width: 44px; height: 44px; border-radius: 22px;
+                    background: rm.pressed ? Theme.state-pressed : transparent;
+                    Icon { d: Icons.close; size: 20px; tint: Theme.on-surface-variant; }
+                    rm := TouchArea { clicked => { Clock.city-remove(c.city); } }
+                }
+            }
+            // add a city: the last row, never over a card (the + button
+            // covered the remove button of the second city)
+            Rectangle { height: 8px; }
+            Rectangle {
+                height: 56px; border-radius: 28px;
+                background: ad.pressed ? Theme.container-highest : Theme.container-low;
+                HorizontalLayout {
+                    alignment: center; spacing: 8px;
+                    Icon { d: Icons.plus; size: 22px; tint: Theme.primary; y: 17px; }
+                    Text { text: @tr("Add a city"); color: Theme.primary; font-family: Theme.body; font-size: 16px; font-weight: 600; vertical-alignment: center; }
+                }
+                ad := TouchArea { clicked => { Clock.city-add(); } }
+            }
+        }
+    }
+}
+
+// ---------- Timer ----------
+component Key inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <bool> tonal;
+    callback hit();
+    border-radius: ta.pressed ? 18px : self.height / 2;
+    background: root.tonal ? Theme.secondary-container : Theme.container-high;
+    animate border-radius { duration: 320ms; easing: spring(0.3); }
+    if root.glyph == "": Text { text: root.label; color: Theme.on-surface; font-family: Theme.display; font-size: 30px; font-weight: 500; }
+    if root.glyph != "": Icon { d: root.glyph; size: 26px; tint: Theme.on-secondary-container; }
+    ta := TouchArea { clicked => { root.hit(); } }
+}
+
+component TimerTab inherits Rectangle {
+    // landscape: digits (or the ring) on the left, keys or buttons on the right
+    property <bool> land: root.width > root.height * 1.15;
+    property <length> half: root.land ? root.width / 2 : root.width;
+    property <length> ring: root.land ? min(root.height - 24px, root.half - 32px, 290px) : min(root.width - 64px, 290px);
+    // Inserimento
+    if Clock.timer-state == 0: Rectangle {
+        HorizontalLayout {
+            x: 0; width: root.half;
+            y: root.land ? (root.height - 80px) / 2 - (Clock.timer-input != "" ? 40px : 0px) : 24px; height: 80px; alignment: center; spacing: 6px;
+            for part[i] in ["h", "m", "s"]: HorizontalLayout {
+                spacing: 2px;
+                Text {
+                    property <int> v: i == 0 ? floor(Clock.timer-input.to-float() / 10000) : (i == 1 ? mod(floor(Clock.timer-input.to-float() / 100), 100) : mod(Clock.timer-input.to-float(), 100));
+                    text: (v < 10 ? "0" : "") + v;
+                    color: Clock.timer-input == "" ? Theme.on-surface-variant : Theme.primary;
+                    font-family: Theme.display; font-size: 60px; font-weight: 500; vertical-alignment: bottom;
+                }
+                Text { text: part; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 20px; vertical-alignment: bottom; height: 70px; }
+            }
+        }
+        GridLayout {
+            x: root.land ? root.half + 8px : 32px; y: root.land ? 8px : 124px;
+            width: root.land ? root.half - 32px : parent.width - 64px;
+            height: root.land ? root.height - 16px : min(parent.height - 260px, 340px);
+            spacing: root.land ? 8px : 10px;
+            Row { Key { label: "1"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "1"; } } } Key { label: "2"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "2"; } } } Key { label: "3"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "3"; } } } }
+            Row { Key { label: "4"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "4"; } } } Key { label: "5"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "5"; } } } Key { label: "6"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "6"; } } } }
+            Row { Key { label: "7"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "7"; } } } Key { label: "8"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "8"; } } } Key { label: "9"; hit => { if (Clock.timer-input.character-count < 6) { Clock.timer-input += "9"; } } } }
+            Row { Key { label: "00"; hit => { if (Clock.timer-input != "" && Clock.timer-input.character-count < 5) { Clock.timer-input += "00"; } } } Key { label: "0"; hit => { if (Clock.timer-input != "" && Clock.timer-input.character-count < 6) { Clock.timer-input += "0"; } } } Key { glyph: Icons.back; tonal: true; hit => { Clock.timer-input = ""; } } }
+        }
+        if Clock.timer-input != "": Fab {
+            x: (root.half - self.width) / 2; y: root.land ? root.height / 2 + 24px : parent.height - 112px; large: !root.land; icon: Icons.play-f;
+            clicked => { Clock.timer-start(); }
+        }
+    }
+    // In corso
+    if Clock.timer-state > 0: Rectangle {
+        Rectangle {
+            x: (root.half - root.ring) / 2; y: root.land ? (root.height - root.ring) / 2 : 20px; width: root.ring; height: root.ring;
+            Rectangle { border-radius: root.ring / 2; border-width: 14px; border-color: Theme.secondary-container; }
+            Arc {
+                width: root.ring; height: root.ring; r: 45;
+                progress: Clock.timer-progress;
+                stroke: Clock.timer-state == 3 ? Theme.error : Theme.primary; stroke-width: 14px;
+            }
+            Text {
+                text: Clock.timer-label; color: Clock.timer-state == 3 ? Theme.error : Theme.on-surface;
+                font-family: Theme.display; font-size: 58px; font-weight: 500;
+                opacity: Clock.timer-state == 2 ? (mod(animation-tick() / 1ms, 1000) < 500 ? 1 : 0.4) : 1;
+            }
+            PillButton { x: (parent.width - self.width) / 2; y: parent.height * 0.68; label: "+1:00"; active: true; clicked => { Clock.timer-plus(); } }
+        }
+        HorizontalLayout {
+            x: root.land ? root.half : 0; width: root.half;
+            y: root.land ? (root.height - 96px) / 2 : parent.height - 120px; height: 96px; alignment: center; spacing: 16px;
+            Rectangle {
+                width: 96px; border-radius: rta.pressed ? 20px : 48px; background: Theme.secondary-container;
+                animate border-radius { duration: 320ms; easing: spring(0.3); }
+                Icon { d: Icons.replay; size: 32px; tint: Theme.on-secondary-container; }
+                rta := TouchArea { clicked => { Clock.timer-reset(); } }
+            }
+            Rectangle {
+                width: 136px; border-radius: pta.pressed ? 20px : 40px; background: Theme.primary;
+                animate border-radius { duration: 320ms; easing: spring(0.3); }
+                Icon { d: Clock.timer-state == 1 ? Icons.pause-f : Icons.play-f; size: 36px; tint: Theme.on-primary; }
+                pta := TouchArea { clicked => { if (Clock.timer-state == 1) { Clock.timer-pause(); } else if (Clock.timer-state == 2) { Clock.timer-resume(); } else { Clock.timer-reset(); } } }
+            }
+        }
+    }
+}
+
+// ---------- Cronometro ----------
+component StopwatchTab inherits Rectangle {
+    // landscape: the dial on the left, laps and buttons on the right
+    property <bool> land: root.width > root.height * 1.15;
+    property <length> half: root.land ? root.width / 2 : root.width;
+    property <length> ring: root.land ? min(root.height - 24px, root.half - 32px, 290px) : min(root.width - 64px, 290px);
+    Rectangle {
+        x: (root.half - root.ring) / 2; y: root.land ? (root.height - root.ring) / 2 : 20px; width: root.ring; height: root.ring;
+        Rectangle { border-radius: root.ring / 2; background: Theme.container-high; }
+        // pallino che segna i secondi
+        Rectangle {
+            property <angle> a: Clock.sw-sweep * 360deg;
+            x: root.ring / 2 + root.ring * 0.44 * sin(self.a) - 9px; y: root.ring / 2 - root.ring * 0.44 * cos(self.a) - 9px;
+            width: 18px; height: 18px; border-radius: 9px; background: Theme.primary;
+        }
+        Text { text: Clock.sw-label; color: Theme.on-surface; font-family: Theme.display; font-size: 50px; font-weight: 500; }
+    }
+    Flickable {
+        x: root.land ? root.half : 0; width: root.half;
+        y: root.land ? 8px : root.ring + 36px; height: parent.height - self.y - (root.land ? 120px : 130px);
+        content-height: laps.preferred-height;
+        laps := VerticalLayout {
+            padding-left: 28px; padding-right: 28px; alignment: start;
+            for l in Clock.laps: HorizontalLayout {
+                height: 40px;
+                Text { text: "#" + l.n; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 16px; vertical-alignment: center; width: 60px; }
+                Text { text: l.lap; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; vertical-alignment: center; }
+                Rectangle { }
+                Text { text: l.total; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 16px; vertical-alignment: center; }
+            }
+        }
+    }
+    HorizontalLayout {
+        x: root.land ? root.half : 0; width: root.half;
+        y: parent.height - (root.land ? 108px : 120px); height: 96px; alignment: center; spacing: 16px;
+        Rectangle {
+            width: 96px; border-radius: a.pressed ? 20px : 48px; background: Theme.secondary-container;
+            animate border-radius { duration: 320ms; easing: spring(0.3); }
+            Icon { d: Clock.sw-running ? Icons.flag-f : Icons.replay; size: 30px; tint: Theme.on-secondary-container; }
+            a := TouchArea { clicked => { if (Clock.sw-running) { Clock.sw-lap(); } else { Clock.sw-reset(); } } }
+        }
+        Rectangle {
+            width: Clock.sw-running ? 120px : 156px; border-radius: b.pressed ? 20px : (Clock.sw-running ? 28px : 48px); background: Theme.primary;
+            animate width, border-radius { duration: 420ms; easing: spring(0.3); }
+            Icon { d: Clock.sw-running ? Icons.pause-f : Icons.play-f; size: 36px; tint: Theme.on-primary; }
+            b := TouchArea { clicked => { Clock.sw-toggle(); } }
+        }
+    }
+}
+
+// The list of cities: a world clock to add (mode 0), the phone's own time
+// zone from Clock (1), from Settings or the first start, over everything (2)
+export component CityPicker inherits Rectangle {
+    background: Theme.surface;
+    TouchArea { }
+    StatusBar { y: 0; width: parent.width; }
+    RoundButton { x: 12px; y: 36px; icon: Icons.back; clicked => { Clock.city-picking = false; } }
+    Text {
+        x: 68px; y: 36px; height: 48px; vertical-alignment: center;
+        text: Clock.city-mode >= 1 ? @tr("Time zone") : @tr("Add a city");
+        color: Theme.on-surface; font-family: Theme.display; font-size: 24px; font-weight: 500;
+    }
+    q := Field {
+        x: 16px; y: 96px; width: parent.width - 32px;
+        placeholder: Clock.city-mode >= 1 ? @tr("Search a city or a zone") : @tr("Search cities");
+        changed text => { Clock.city-search(self.text); }
+    }
+    Flickable {
+        x: 0; y: 160px; width: parent.width; height: parent.height - 160px;
+        content-height: ol.preferred-height + 40px;
+        ol := VerticalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 2px; alignment: start;
+            for c[i] in Clock.city-options: Rectangle {
+                height: 64px;
+                border-top-left-radius: i == 0 ? 24px : 6px; border-top-right-radius: i == 0 ? 24px : 6px;
+                border-bottom-left-radius: i == Clock.city-options.length - 1 ? 24px : 6px; border-bottom-right-radius: i == Clock.city-options.length - 1 ? 24px : 6px;
+                background: ca.pressed ? Theme.container-highest : Theme.container-high;
+                VerticalLayout {
+                    x: 20px; alignment: center; spacing: 1px;
+                    Text { text: c.city; color: Theme.on-surface; font-family: Theme.body; font-size: 17px; font-weight: 500; }
+                    Text { text: c.diff; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; }
+                }
+                Text { x: parent.width - self.width - 20px; height: parent.height; vertical-alignment: center; text: c.time; color: Theme.on-surface; font-family: Theme.display; font-size: 22px; font-weight: 500; }
+                ca := TouchArea { clicked => { Clock.city-choose(c.city); } }
+            }
+            if Clock.city-options.length == 0: Text {
+                height: 120px; text: @tr("No city with that name"); color: Theme.on-surface-variant;
+                font-family: Theme.body; font-size: 15px; horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component ClockApp inherits Rectangle {
+    background: Theme.surface;
+    // landscape: the tabs as a rail on the left, a shorter header
+    property <bool> land: root.width > root.height;
+    property <length> cx: root.land ? 88px : 0px;
+    property <length> top: root.land ? 72px : 96px;
+    StatusBar { y: 0; width: parent.width; }
+    Text {
+        x: 24px + root.cx; y: root.land ? 30px : 40px;
+        text: Clock.tab == 0 ? @tr("Alarm") : Clock.tab == 1 ? @tr("Clock") : Clock.tab == 2 ? @tr("Timer") : @tr("Stopwatch");
+        color: Theme.on-surface; font-family: Theme.display; font-size: root.land ? 24px : 30px; font-weight: 500;
+    }
+    AppGear { x: parent.width - 60px; y: root.land ? 26px : 38px; app: "clock"; }
+    Rectangle {
+        x: root.cx; width: parent.width - root.cx;
+        y: root.top; height: parent.height - root.top - (root.land ? 0px : 80px);
+        clip: true;
+        if Clock.tab == 0: AlarmsTab { }
+        if Clock.tab == 1: ClockTab { }
+        if Clock.tab == 2: TimerTab { }
+        if Clock.tab == 3: StopwatchTab { }
+    }
+    // City picker: add a world clock, or set the phone's own time zone
+    if Clock.city-picking && Clock.city-mode != 2: CityPicker { }
+    NavBar {
+        visible: !Clock.city-picking;
+        rail: root.land;
+        x: 0;
+        y: root.land ? 28px : parent.height - 80px;
+        height: root.land ? parent.height - 28px : 80px;
+        width: root.land ? 88px : parent.width;
+        selected <=> Clock.tab;
+        items: [
+            { label: @tr("Alarm"), icon: Icons.alarm, icon-f: Icons.alarm-f },
+            { label: @tr("Clock"), icon: Icons.clock, icon-f: Icons.clock-f },
+            { label: @tr("Timer"), icon: Icons.hourglass, icon-f: Icons.hourglass-f },
+            { label: @tr("Stopwatch"), icon: Icons.timer, icon-f: Icons.timer-f },
+        ];
+    }
+}
+
+// ---------- Sveglia o timer che suona ----------
+export component AlarmOverlay inherits Rectangle {
+    background: Theme.surface;
+    // landscape: label and time on the left, Stop and Snooze on the right
+    // (on 360 px the rings covered the time)
+    property <bool> land: root.width > root.height && root.height < 600px;
+    property <length> lw: root.land ? root.width * 0.5 : root.width;
+    property <length> rx: root.land ? root.lw : 0px;
+    property <length> rw: root.width - root.rx;
+    property <length> top: root.land ? (root.height - 200px) / 2 : 70px;
+    property <length> stop-d: root.land ? 132px : 160px;
+    property <length> stop-cy: root.land ? root.height / 2 - 36px : root.height * 0.62;
+    // Only while ringing: animation-tick() keeps the whole screen redrawing
+    property <float> pulse: Clock.ringing ? mod(animation-tick() / 1ms, 1600) / 1600 : 0;
+    StatusBar { y: 0; width: parent.width; }
+    Icon { x: (root.lw - 36px) / 2; y: root.top; d: Clock.ring-kind == "timer" ? Icons.hourglass-f : Icons.alarm-f; size: 36px; tint: Theme.primary; }
+    Text { x: 0; y: root.top + 46px; width: root.lw; text: Clock.ring-label; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 18px; horizontal-alignment: center; }
+    Text { x: 0; y: root.top + 76px; width: root.lw; text: Clock.ring-time; color: Theme.on-surface; font-family: Theme.display; font-size: root.land ? 84px : 96px; font-weight: 500; horizontal-alignment: center; }
+    // anelli che pulsano dietro al pulsante Stop
+    for k[i] in 3: Rectangle {
+        property <float> t: mod(root.pulse + i / 3, 1);
+        x: root.rx + (root.rw - self.width) / 2; y: root.stop-cy - self.height / 2;
+        width: root.stop-d + (root.land ? 120px : 200px) * self.t; height: self.width; border-radius: self.width / 2;
+        background: Theme.primary.with-alpha(0.25 * (1 - self.t));
+    }
+    Rectangle {
+        x: root.rx + (root.rw - root.stop-d) / 2; y: root.stop-cy - root.stop-d / 2; width: root.stop-d; height: root.stop-d;
+        border-radius: st.pressed ? 44px : root.stop-d / 2; background: Theme.primary;
+        animate border-radius { duration: 320ms; easing: spring(0.3); }
+        Text { text: @tr("Stop"); color: Theme.on-primary; font-family: Theme.display; font-size: 30px; font-weight: 500; }
+        st := TouchArea { clicked => { Clock.ring-stop(); } }
+    }
+    PillButton {
+        x: root.rx + (root.rw - self.width) / 2; y: root.land ? root.height - 82px : root.height - 110px; height: 56px; pad: 32px;
+        label: Clock.ring-kind == "timer" ? "+1:00" : @tr("Snooze"); icon: Clock.ring-kind == "timer" ? Icons.plus : Icons.snooze; active: true;
+        clicked => { Clock.ring-snooze(); }
+    }
+}

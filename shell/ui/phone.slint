@@ -1,0 +1,633 @@
+import { Theme } from "theme.slint";
+import { Phone, Sys, Shell, ContactRow } from "data.slint";
+import { Icon, Icons, StatusBar, RoundButton, Card, Title, Avatar, Field, NavBar, Fab, EmptyState, AppGear, PillButton, BottomSheet } from "components.slint";
+
+// Tasto del tastierino: pillola tonale che si fa piu squadrata quando premuta.
+// A long press sends `long-pressed` (0 gives +)
+component Key inherits Rectangle {
+    in property <string> digit;
+    in property <string> letters;
+    callback pressed-key(string);
+    callback long-pressed(string);
+    property <bool> long: false;
+    border-radius: ta.pressed ? 18px : self.height / 2;
+    background: ta.pressed ? Theme.primary-container : Theme.container-high;
+    animate border-radius { duration: 300ms; easing: spring(0.35); }
+    animate background { duration: 120ms; }
+    Text {
+        y: root.letters == "" ? 0px : root.height * 0.08;
+        height: root.letters == "" ? root.height : root.height * 0.6;
+        width: root.width;
+        text: root.digit; color: ta.pressed ? Theme.on-primary-container : Theme.on-surface;
+        font-family: Theme.display; font-weight: 500; font-size: min(30px, root.height * 0.5);
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    if root.letters != "": Text {
+        y: root.height * 0.64; width: root.width; height: root.height * 0.3;
+        text: root.letters; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 10px; font-weight: 600; letter-spacing: 1.5px;
+        horizontal-alignment: center; vertical-alignment: top;
+    }
+    ta := TouchArea {
+        pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.long = false; Shell.haptic(); } }
+        clicked => { if (!root.long) { root.pressed-key(root.digit); } }
+    }
+    Timer {
+        interval: 500ms; running: ta.pressed && !root.long;
+        triggered => { root.long = true; root.long-pressed(root.digit); }
+    }
+}
+
+// Riga di elenco dentro un gruppo a schede
+component PersonRow inherits Rectangle {
+    in property <string> initial;
+    in property <string> name;
+    in property <string> detail;
+    in property <string> trailing;
+    in property <int> hue;
+    in property <bool> alert;
+    in property <string> glyph;
+    // a call button at the end of the row
+    in property <bool> call-button: false;
+    callback clicked();
+    callback call();
+    height: 68px;
+    background: ta.pressed ? Theme.container-highest : Theme.container-high;
+    animate background { duration: 120ms; }
+    Avatar { x: 16px; y: 12px; initial: root.initial; size: 44px; hue: root.hue; }
+    if root.glyph != "": Rectangle {
+        x: 44px; y: 40px; width: 20px; height: 20px; border-radius: 10px;
+        background: root.alert ? Theme.error-container : Theme.surface;
+        Icon { d: root.glyph; size: 12px; tint: root.alert ? Theme.on-error-container : Theme.on-surface-variant; }
+    }
+    VerticalLayout {
+        x: 74px; width: root.width - 74px - (root.call-button ? 64px : 12px) - (root.trailing != "" ? tr.preferred-width + 8px : 0px); alignment: center; spacing: 2px;
+        Text { text: root.name; color: root.alert ? Theme.error : Theme.on-surface; font-family: Theme.body; font-size: 16px; font-weight: 500; overflow: elide; }
+        if root.detail != "": Text { text: root.detail; color: root.alert ? Theme.error.with-alpha(0.8) : Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; overflow: elide; }
+    }
+    tr := Text {
+        x: root.width - self.width - (root.call-button ? 64px : 16px); height: root.height;
+        text: root.trailing; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 12px; vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    if root.call-button: RoundButton {
+        x: root.width - 56px; y: 12px; icon: Icons.phone; tint: Theme.primary;
+        clicked => { root.call(); }
+    }
+}
+
+// A round action under the contact header: icon in a tonal circle, label below
+component SheetAction inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on: false;
+    callback clicked();
+    height: 76px;
+    Rectangle {
+        x: (root.width - 56px) / 2; y: 0; width: 56px; height: 48px; border-radius: sa.pressed ? 14px : 24px;
+        background: root.on ? Theme.primary : Theme.secondary-container;
+        animate border-radius { duration: 300ms; easing: spring(0.35); }
+        Icon { d: root.icon; size: 22px; tint: root.on ? Theme.on-primary : Theme.on-secondary-container; }
+    }
+    Text {
+        y: 54px; width: root.width; horizontal-alignment: center; overflow: elide;
+        text: root.label; color: Theme.on-surface; font-family: Theme.body; font-size: 12px; font-weight: 600;
+    }
+    sa := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PhoneApp inherits Rectangle {
+    background: Theme.surface;
+    // the contact form: open, the number being edited ("" new), its starting values
+    property <bool> adding: false;
+    property <string> form-old;
+    property <string> form-name;
+    property <string> form-number;
+    property <bool> picking: false;
+    // the contact detail sheet
+    property <bool> sheet-open: false;
+    property <ContactRow> sheet;
+    property <bool> sheet-known: false;
+    property <bool> confirm-delete: false;
+    // landscape: a shorter header, the keypad beside the number (not under it)
+    property <bool> land: root.width > root.height;
+    property <length> top-h: root.land ? 72px : 96px;
+    // landscape: the tabs become a rail on the left, the content beside it
+    property <length> cx: root.land ? 88px : 0px;
+    property <length> cw: root.width - root.cx;
+    property <length> body-h: root.height - root.top-h - (root.land ? 8px : 80px);
+
+    function open-sheet(c: ContactRow, known: bool) {
+        root.sheet = c;
+        root.sheet-known = known;
+        root.confirm-delete = false;
+        root.sheet-open = true;
+    }
+    function open-form(old: string, name: string, number: string) {
+        root.form-old = old;
+        root.form-name = name;
+        root.form-number = number;
+        root.picking = false;
+        root.sheet-open = false;
+        root.adding = true;
+    }
+    function type(d: string) {
+        Phone.dial += d;
+        Phone.dial-search(Phone.dial);
+    }
+
+    StatusBar { y: 0; width: parent.width; }
+    Text {
+        x: 24px + root.cx; y: root.land ? 30px : 40px; width: root.cw - 24px - 68px - (Phone.modem-ok ? 0px : warn.width + 8px);
+        text: Phone.tab == 0 ? @tr("Phone") : Phone.tab == 1 ? @tr("Recents") : @tr("Contacts"); overflow: elide;
+        color: Theme.on-surface; font-family: Theme.display; font-size: root.land ? 24px : 30px; font-weight: 500;
+    }
+    AppGear { x: parent.width - 60px; y: root.land ? 26px : 38px; app: "phone"; }
+    warn := Rectangle {
+        visible: !Phone.modem-ok;
+        x: parent.width - self.width - 68px; y: root.land ? 30px : 46px; height: 28px;
+        width: min(wt.preferred-width + 24px, root.width * 0.45);
+        border-radius: 14px; background: Theme.container-high;
+        wt := Text { x: 12px; width: parent.width - 24px; text: Phone.modem-label; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 11px; overflow: elide; horizontal-alignment: center; }
+    }
+
+    // Tastierino
+    if Phone.tab == 0: kp := Rectangle {
+        x: root.cx; width: root.cw; y: root.top-h; height: root.body-h;
+        // landscape: number, match and call on the left, keys on the right
+        property <length> lw: root.land ? self.width * 0.45 : self.width;
+        property <length> kx: root.land ? self.lw + 8px : 24px;
+        property <length> kw: root.land ? self.width - self.lw - 24px : self.width - 48px;
+        // short screens: a lower number field and call button, the match inside the field
+        property <bool> compact: self.height < 440px;
+        property <length> gap: self.compact ? 8px : 10px;
+        property <length> disp-h: self.compact ? 56px : 72px;
+        property <length> call-h: self.compact ? 56px : 68px;
+        property <length> match-h: Phone.matches.length > 0 && (!self.compact || root.land) ? 60px : 0px;
+        property <length> key-w: min(112px, (self.kw - 2 * self.gap) / 3);
+        property <length> kx0: self.kx + (self.kw - 3 * self.key-w - 2 * self.gap) / 2;
+        property <length> key-h: root.land ? min(72px, (self.height - 8px - 3 * self.gap) / 4) : max(30px, min(60px, (self.height - kp.disp-h - 12px - kp.match-h - kp.call-h - 20px - 3 * self.gap) / 4));
+        // Numero composto
+        Rectangle {
+            x: 16px; y: 0px; width: kp.lw - 32px; height: kp.disp-h; border-radius: kp.disp-h * 0.4;
+            background: Theme.container;
+            Text {
+                x: 20px; width: parent.width - 84px;
+                height: kp.compact && !root.land && Phone.matches.length > 0 ? parent.height - 16px : parent.height;
+                text: Phone.dial != "" ? Phone.dial : @tr("Enter a number");
+                color: Phone.dial != "" ? Theme.on-surface : Theme.on-surface-variant;
+                font-family: Phone.dial != "" ? Theme.display : Theme.body;
+                font-size: Phone.dial == "" ? 16px : Phone.dial.character-count > 16 ? 20px : (Phone.dial.character-count > 12 || kp.compact) ? 26px : 34px;
+                font-weight: Phone.dial != "" ? 500 : 400;
+                horizontal-alignment: Phone.dial != "" ? center : left;
+                vertical-alignment: center; overflow: elide;
+            }
+            // backspace: tap removes a digit, long press clears
+            if kp.compact && !root.land && Phone.matches.length > 0: Text {
+                x: 20px; y: parent.height - 20px; width: parent.width - 84px; horizontal-alignment: center; overflow: elide;
+                text: Phone.matches[0].name; color: Theme.primary; font-family: Theme.body; font-size: 11px; font-weight: 600;
+            }
+            if Phone.dial != "": bs := Rectangle {
+                x: parent.width - 58px; y: (parent.height - 48px) / 2; width: 48px; height: 48px; border-radius: bsa.pressed ? 14px : 24px;
+                background: bsa.pressed ? Theme.state-pressed : transparent;
+                property <bool> long: false;
+                Icon { d: Icons.backspace; size: 24px; tint: Theme.on-surface-variant; }
+                bsa := TouchArea {
+                    pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { bs.long = false; Shell.haptic(); } }
+                    clicked => {
+                        if (!bs.long) {
+                            Phone.backspace();
+                        }
+                    }
+                }
+                Timer {
+                    interval: 500ms; running: bsa.pressed && !bs.long;
+                    triggered => { bs.long = true; Phone.dial = ""; Phone.dial-search(""); }
+                }
+            }
+        }
+        // the best matching contact while typing, tap to use its number
+        if Phone.matches.length > 0 && (!kp.compact || root.land): Rectangle {
+            x: 16px; y: kp.disp-h + 6px; width: kp.lw - 32px; height: 52px; border-radius: 20px;
+            background: mta.pressed ? Theme.container-highest : Theme.secondary-container;
+            Avatar { x: 8px; y: 6px; size: 40px; initial: Phone.matches[0].initial; }
+            VerticalLayout {
+                x: 58px; width: parent.width - 58px - 12px; alignment: center; spacing: 1px;
+                Text { text: Phone.matches[0].name; color: Theme.on-secondary-container; font-family: Theme.body; font-size: 15px; font-weight: 600; overflow: elide; }
+                Text {
+                    text: Phone.matches[0].number + (Phone.matches.length > 1 ? "  ·  " + (Phone.matches.length - 1) + @tr(" more") : "");
+                    color: Theme.on-secondary-container.with-alpha(0.75); font-family: Theme.body; font-size: 12px; overflow: elide;
+                }
+            }
+            mta := TouchArea { clicked => { Phone.dial = Phone.matches[0].number; Phone.dial-search(Phone.dial); } }
+        }
+        for k[i] in [
+            {d: "1", l: ""}, {d: "2", l: "ABC"}, {d: "3", l: "DEF"},
+            {d: "4", l: "GHI"}, {d: "5", l: "JKL"}, {d: "6", l: "MNO"},
+            {d: "7", l: "PQRS"}, {d: "8", l: "TUV"}, {d: "9", l: "WXYZ"},
+            {d: "*", l: ""}, {d: "0", l: "+"}, {d: "#", l: ""}
+        ]: Key {
+            x: kp.kx0 + mod(i, 3) * (kp.key-w + kp.gap);
+            y: (root.land ? max(4px, (kp.height - 4 * kp.key-h - 3 * kp.gap) / 2) : kp.disp-h + 12px + kp.match-h) + floor(i / 3) * (kp.key-h + kp.gap);
+            width: kp.key-w; height: kp.key-h;
+            digit: k.d; letters: k.l;
+            pressed-key(d) => { root.type(d); }
+            long-pressed(d) => { root.type(d == "0" ? "+" : d); }
+        }
+        // Chiama: grande pulsante squadrato come quello dell'Orologio
+        Rectangle {
+            property <bool> ready: Phone.dial != "";
+            x: (kp.lw - self.width) / 2; y: kp.height - kp.call-h - 10px;
+            width: kp.call-h * 2; height: kp.call-h;
+            border-radius: cta.pressed ? 20px : 36px;
+            background: ready ? Theme.primary : Theme.container-high;
+            animate border-radius { duration: 300ms; easing: spring(0.35); }
+            animate background { duration: 200ms; }
+            accessible-role: button; accessible-label: @tr("Call");
+            Icon { d: Icons.phone-f; tint: ready ? Theme.on-primary : Theme.on-surface-variant; size: 30px; }
+            cta := TouchArea { clicked => { if (Phone.dial != "") { Phone.call(Phone.dial); } } }
+        }
+    }
+
+    // Recenti, per giorno
+    if Phone.tab == 1: Rectangle {
+        x: root.cx; width: root.cw; y: root.top-h; height: root.body-h;
+        rf := Flickable {
+            x: 16px; width: parent.width - 32px; height: parent.height;
+            content-height: rl.preferred-height + 16px;
+            rl := VerticalLayout {
+                width: rf.width; spacing: 2px; alignment: start;
+                for c[i] in Phone.recents: VerticalLayout {
+                    spacing: 2px;
+                    if c.day != "": Text {
+                        height: 40px; vertical-alignment: bottom; text: c.day;
+                        color: Theme.primary; font-family: Theme.body; font-size: 13px; font-weight: 700;
+                    }
+                    if c.day != "": Rectangle { height: 6px; }
+                    PersonRow {
+                        border-top-left-radius: c.first ? 24px : 6px;
+                        border-top-right-radius: c.first ? 24px : 6px;
+                        border-bottom-left-radius: c.last ? 24px : 6px;
+                        border-bottom-right-radius: c.last ? 24px : 6px;
+                        initial: c.initial;
+                        name: c.name; detail: c.detail; trailing: c.when; hue: i;
+                        alert: c.dir == "missed";
+                        glyph: c.dir == "out" ? Icons.out-arrow : c.dir == "missed" ? Icons.missed : Icons.in-arrow;
+                        call-button: true;
+                        call => { Phone.call(c.number); }
+                        clicked => {
+                            root.open-sheet({ name: c.name, number: c.number, initial: c.initial, favorite: false, section: "", first: false, last: false }, c.known);
+                        }
+                    }
+                }
+            }
+        }
+        if Phone.recents.length == 0: EmptyState {
+            icon: Icons.history; title: @tr("No calls yet"); hint: @tr("Calls you make and receive show up here");
+        }
+    }
+
+    // Contatti: preferiti, poi dalla A alla Z
+    if Phone.tab == 2: Rectangle {
+        x: root.cx; width: root.cw; y: root.top-h; height: root.body-h;
+        cf := Flickable {
+            x: 16px; width: parent.width - 32px; height: parent.height;
+            content-height: cl.preferred-height + 96px;
+            cl := VerticalLayout {
+                width: cf.width; spacing: 2px; alignment: start;
+                for c[i] in Phone.contacts: VerticalLayout {
+                    spacing: 2px;
+                    if c.section != "": HorizontalLayout {
+                        height: 40px; spacing: 6px; alignment: start;
+                        if c.section == "Favorites": VerticalLayout { alignment: end; padding-bottom: 2px; Icon { d: Icons.star-f; size: 14px; tint: Theme.primary; } }
+                        Text {
+                            vertical-alignment: bottom; text: c.section;
+                            color: Theme.primary; font-family: Theme.body; font-size: 13px; font-weight: 700;
+                        }
+                    }
+                    if c.section != "": Rectangle { height: 6px; }
+                    PersonRow {
+                        border-top-left-radius: c.first ? 24px : 6px;
+                        border-top-right-radius: c.first ? 24px : 6px;
+                        border-bottom-left-radius: c.last ? 24px : 6px;
+                        border-bottom-right-radius: c.last ? 24px : 6px;
+                        initial: c.initial; name: c.name; detail: c.number; hue: i;
+                        glyph: "";
+                        clicked => { root.open-sheet(c, true); }
+                    }
+                }
+            }
+        }
+        if Phone.contacts.length == 0: EmptyState {
+            icon: Icons.user; title: @tr("No contacts yet"); hint: @tr("Tap Contact to add one");
+        }
+        Fab {
+            x: parent.width - self.width - 20px; y: parent.height - self.height - 16px;
+            icon: Icons.plus; label: @tr("Contact");
+            clicked => { root.open-form("", "", ""); }
+        }
+    }
+
+    NavBar {
+        rail: root.land;
+        x: 0;
+        y: root.land ? 28px : parent.height - 80px;
+        height: root.land ? parent.height - 28px : 80px;
+        width: root.land ? 88px : parent.width;
+        selected <=> Phone.tab;
+        items: [
+            { label: @tr("Keypad"), icon: Icons.keypad, icon-f: Icons.keypad-f },
+            { label: @tr("Recents"), icon: Icons.history, icon-f: Icons.history-f },
+            { label: @tr("Contacts"), icon: Icons.user, icon-f: Icons.user-f },
+        ];
+    }
+
+    // ---------- Contact sheet: call, message, edit, delete, favorite ----------
+    // swipe it down or tap outside to close
+    sh := BottomSheet {
+        width: root.width; height: root.height;
+        open: root.sheet-open;
+        sheet-height: min(root.height - 48px, 380px);
+        closed => { root.sheet-open = false; }
+        Avatar { x: (sh.width - 80px) / 2; y: 28px; size: 80px; initial: root.sheet.initial; }
+        Text {
+            x: 24px; y: 120px; width: sh.width - 48px; horizontal-alignment: center; overflow: elide;
+            text: root.sheet.name; color: Theme.on-surface; font-family: Theme.display; font-size: 24px; font-weight: 500;
+        }
+        Text {
+            x: 24px; y: 154px; width: sh.width - 48px; horizontal-alignment: center; overflow: elide;
+            text: root.sheet-known ? root.sheet.number : @tr("Not in your contacts");
+            color: Theme.on-surface-variant; font-family: Theme.body; font-size: 14px;
+        }
+        HorizontalLayout {
+            x: 12px; y: 194px; width: sh.width - 24px; height: 76px;
+            SheetAction { icon: Icons.phone; label: @tr("Call"); clicked => { root.sheet-open = false; Phone.call(root.sheet.number); } }
+            SheetAction { icon: Icons.message; label: @tr("Message"); clicked => { root.sheet-open = false; Phone.message(root.sheet.number); } }
+            if root.sheet-known: SheetAction {
+                icon: root.sheet.favorite ? Icons.star-f : Icons.star; label: @tr("Favorite"); on: root.sheet.favorite;
+                clicked => { Phone.toggle-favorite(root.sheet.number); root.sheet.favorite = !root.sheet.favorite; }
+            }
+            if root.sheet-known: SheetAction { icon: Icons.edit; label: @tr("Edit"); clicked => { root.open-form(root.sheet.number, root.sheet.name, root.sheet.number); } }
+            if !root.sheet-known: SheetAction { icon: Icons.user; label: @tr("Add contact"); clicked => { root.open-form("", "", root.sheet.number); } }
+        }
+        if root.sheet-known && !root.confirm-delete: Rectangle {
+            x: 16px; y: 290px; width: sh.width - 32px; height: 52px; border-radius: 26px;
+            background: dta.pressed ? Theme.error-container : transparent;
+            border-width: 1px; border-color: Theme.outline-variant;
+            HorizontalLayout {
+                alignment: center; spacing: 8px;
+                VerticalLayout { alignment: center; Icon { d: Icons.trash; size: 20px; tint: Theme.error; } }
+                Text { text: @tr("Delete contact"); color: Theme.error; font-family: Theme.body; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+            }
+            dta := TouchArea { clicked => { root.confirm-delete = true; } }
+        }
+        if root.sheet-known && root.confirm-delete: HorizontalLayout {
+            x: 16px; y: 290px; width: sh.width - 32px; height: 52px; spacing: 8px;
+            Rectangle {
+                border-radius: 26px; background: nta.pressed ? Theme.container-highest : Theme.container-high;
+                Text { text: @tr("Keep"); color: Theme.on-surface; font-family: Theme.body; font-size: 14px; font-weight: 600; }
+                nta := TouchArea { clicked => { root.confirm-delete = false; } }
+            }
+            Rectangle {
+                border-radius: 26px; background: yta.pressed ? Theme.error.darker(0.1) : Theme.error;
+                Text { width: parent.width - 16px; horizontal-alignment: center; overflow: elide; text: @tr("Delete ") + root.sheet.name; color: Theme.on-error; font-family: Theme.body; font-size: 14px; font-weight: 600; }
+                yta := TouchArea { clicked => { Phone.remove-contact(root.sheet.number); root.sheet-open = false; root.confirm-delete = false; } }
+            }
+        }
+    }
+
+    // ---------- New or edit contact: full screen form ----------
+    if root.adding: form := Rectangle {
+        background: Theme.surface;
+        TouchArea { }
+        StatusBar { y: 0; width: form.width; }
+        RoundButton { x: 8px; y: 32px; icon: Icons.close; tint: Theme.on-surface; clicked => { root.adding = false; } }
+        Text {
+            x: 60px; y: 32px; height: 44px; width: form.width - 60px - save.width - 24px; vertical-alignment: center; overflow: elide;
+            text: root.form-old == "" ? @tr("New contact") : @tr("Edit contact");
+            color: Theme.on-surface; font-family: Theme.display; font-size: 22px; font-weight: 500;
+        }
+        save := PillButton {
+            x: form.width - self.width - 16px; y: 34px; label: @tr("Save"); solid: true;
+            clicked => {
+                if (name.text != "" && num.text != "") {
+                    Phone.save-contact(root.form-old, name.text, num.text);
+                    root.adding = false;
+                }
+            }
+        }
+        Rectangle {
+            x: (form.width - 88px) / 2; y: 96px; width: 88px; height: 88px; border-radius: 44px; background: Theme.primary-container;
+            Icon { d: Icons.user-f; size: 44px; tint: Theme.on-primary-container; }
+        }
+        VerticalLayout {
+            x: 16px; y: 204px; width: form.width - 32px;
+            visible: !root.picking;
+            spacing: 12px; alignment: start;
+            name := Field { placeholder: @tr("Name"); text: root.form-name; }
+            HorizontalLayout {
+                spacing: 8px;
+                // Country code: tap to pick another country (numbers with + keep theirs)
+                Rectangle {
+                    width: 92px; height: 52px; border-radius: Theme.r-lg; background: pk.pressed ? Theme.primary-container : Theme.secondary-container;
+                    HorizontalLayout {
+                        alignment: center; spacing: 4px;
+                        Text { text: Phone.prefix-cc; color: Theme.on-secondary-container; font-family: Theme.body; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: Phone.prefix; color: Theme.on-secondary-container; font-family: Theme.body; font-size: 16px; font-weight: 600; vertical-alignment: center; }
+                    }
+                    pk := TouchArea { clicked => { Phone.country-search(""); root.picking = true; } }
+                }
+                num := Field { placeholder: @tr("Number"); kind: InputType.number; text: root.form-number; }
+            }
+            Text {
+                text: @tr("Numbers starting with + or 00 keep their own country code");
+                color: Theme.on-surface-variant; font-family: Theme.body; font-size: 12px; wrap: word-wrap;
+            }
+        }
+        // Country list with search
+        if root.picking: Rectangle {
+            y: 196px; height: form.height - 196px;
+            background: Theme.surface;
+            Text { x: 16px; y: 6px; text: @tr("Country code"); color: Theme.on-surface; font-family: Theme.display; font-size: 20px; font-weight: 500; }
+            Field {
+                x: 16px; y: 42px; width: parent.width - 32px;
+                placeholder: @tr("Search country or code");
+                edited(t) => { Phone.country-search(t); }
+            }
+            Flickable {
+                x: 8px; y: 104px; width: parent.width - 16px; height: parent.height - 112px;
+                content-height: Phone.countries.length * 56px + 8px;
+                for c[i] in Phone.countries: Rectangle {
+                    y: i * 56px; height: 56px; width: parent.width;
+                    border-radius: 16px;
+                    background: ct.pressed ? Theme.container-highest : (c.dial == Phone.prefix && c.cc == Phone.prefix-cc ? Theme.secondary-container : transparent);
+                    Text { x: 14px; text: c.cc; width: 34px; color: Theme.primary; font-family: Theme.body; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                    Text { x: 52px; width: parent.width - 130px; text: c.name; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; vertical-alignment: center; overflow: elide; }
+                    Text { x: parent.width - 74px; width: 60px; text: c.dial; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 15px; horizontal-alignment: right; vertical-alignment: center; }
+                    ct := TouchArea { clicked => { Phone.prefix = c.dial; Phone.prefix-cc = c.cc; root.picking = false; } }
+                }
+            }
+        }
+    }
+}
+
+// A round in-call control with its label: on (filled) or off (tonal)
+component CallToggle inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 92px;
+    Rectangle {
+        x: (root.width - 68px) / 2; y: 0; width: 68px; height: 68px;
+        border-radius: cta.pressed ? 20px : (root.on ? 22px : 34px);
+        background: root.on ? Theme.primary : Theme.container-high;
+        animate border-radius { duration: 300ms; easing: spring(0.35); }
+        animate background { duration: 160ms; }
+        Icon { d: root.icon; size: 26px; tint: root.on ? Theme.on-primary : Theme.on-surface; }
+    }
+    Text {
+        y: 74px; width: root.width; horizontal-alignment: center; overflow: elide;
+        text: root.label; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 12px; font-weight: 600;
+    }
+    accessible-role: button; accessible-label: root.label;
+    cta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Chiamata in corso o in arrivo: sopra a tutto, anche al blocco
+export component CallOverlay inherits Rectangle {
+    background: Theme.surface;
+    // landscape: who is calling on the left, the buttons (or the keypad) on
+    // the right; a 360 px tall screen has no room to stack them
+    property <bool> land: root.width > root.height && root.height < 600px;
+    property <length> lw: root.land ? floor(root.width * 0.44 / 1px) * 1px : root.width;
+    property <length> rx: root.land ? root.lw : 0px;
+    property <length> rw: root.width - root.rx;
+    // room for the avatar shrinks on short screens
+    property <length> av: root.land ? (root.pad ? 64px : min(96px, root.height * 0.26)) : max(72px, min(128px, root.height * 0.17));
+    property <length> top: root.land ? (root.pad ? 36px : max(36px, (root.height - root.av - 120px) / 2)) : max(56px, root.height * 0.1);
+    property <bool> pad: !Phone.incoming && Phone.call-pad;
+    // in landscape the keypad sits on the right: the name stays as it is
+    property <bool> small-head: root.pad && !root.land;
+    TouchArea { }
+    if !root.small-head: Avatar {
+        x: (root.lw - root.av) / 2; y: root.top; size: root.av;
+        initial: Phone.call-initial;
+    }
+    Text {
+        x: 24px; width: root.lw - 48px;
+        y: root.small-head ? 48px : root.top + root.av + 16px;
+        text: Phone.call-name; overflow: elide;
+        color: Theme.on-surface; font-family: Theme.display; font-weight: 500; font-size: root.small-head ? 22px : (root.land ? 26px : 30px);
+        horizontal-alignment: center;
+    }
+    if Phone.call-name != Phone.call-number && !root.small-head: Text {
+        x: 24px; width: root.lw - 48px; y: root.top + root.av + (root.land ? 54px : 64px);
+        text: Phone.call-number; overflow: elide;
+        color: Theme.on-surface-variant; font-family: Theme.body; font-size: 15px;
+        horizontal-alignment: center;
+    }
+    Text {
+        x: 24px; width: root.lw - 48px;
+        y: root.small-head ? 82px : root.top + root.av + (root.land ? 80px : 92px);
+        text: Phone.incoming ? (Sys.ringer == 2 ? @tr("Incoming call, silent") : @tr("Incoming call"))
+            : Phone.call-held ? @tr("On hold")
+            : (Phone.call-time != "" ? Phone.call-time : Phone.call-state);
+        color: Phone.call-held ? Theme.tertiary : Theme.primary; font-family: Theme.body; font-size: 15px; font-weight: 600;
+        horizontal-alignment: center; overflow: elide;
+    }
+    // landscape keypad: the tones typed under the name
+    if root.pad && root.land: Text {
+        x: 24px; width: root.lw - 48px; y: root.top + root.av + 100px; height: 40px;
+        text: Phone.call-tones; color: Theme.on-surface; font-family: Theme.display; font-size: 28px;
+        horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+    }
+    property <length> btn-y: root.land ? (root.height - 72px) / 2 : root.height - 160px;
+    if Phone.incoming: Rectangle {
+        x: root.land ? root.rx + root.rw * 0.28 - 36px : 64px; y: root.btn-y; width: 72px; height: 72px; border-radius: 36px;
+        background: Theme.error;
+        accessible-role: button; accessible-label: @tr("Decline");
+        Icon { d: Icons.hangup; tint: Theme.on-error; size: 28px; }
+        TouchArea { clicked => { Phone.hangup(); } }
+    }
+    if Phone.incoming: Text {
+        x: root.land ? root.rx + root.rw * 0.28 - 60px : 40px; width: 120px; y: root.btn-y + 80px; horizontal-alignment: center;
+        text: @tr("Decline"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; font-weight: 600;
+    }
+    // Rispondi: pulsa mentre squilla
+    if Phone.incoming: Rectangle {
+        x: root.land ? root.rx + root.rw * 0.72 - 36px : parent.width - 136px; y: root.btn-y; width: 72px; height: 72px; border-radius: 36px;
+        background: Theme.accent.with-alpha(0.25);
+        transform-scale: 1 + 0.35 * mod(animation-tick() / 1ms, 1400) / 1400;
+        opacity: 1 - mod(animation-tick() / 1ms, 1400) / 1400;
+    }
+    if Phone.incoming: Rectangle {
+        x: root.land ? root.rx + root.rw * 0.72 - 36px : parent.width - 136px; y: root.btn-y; width: 72px; height: 72px; border-radius: 36px;
+        background: Theme.accent;
+        transform-rotation: sin(animation-tick() / 1ms * 0.02rad) * 8deg;
+        accessible-role: button; accessible-label: @tr("Answer");
+        Icon { d: Icons.phone; tint: Theme.on-primary; size: 28px; }
+        TouchArea { clicked => { Phone.answer(); } }
+    }
+    if Phone.incoming: Text {
+        x: root.land ? root.rx + root.rw * 0.72 - 60px : parent.width - 160px; width: 120px; y: root.btn-y + 80px; horizontal-alignment: center;
+        text: @tr("Answer"); color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; font-weight: 600;
+    }
+    // keypad during the call: tones for menus ("press 1 for...")
+    if root.pad && !root.land: Rectangle {
+        x: 0; y: 112px; width: parent.width; height: parent.height - 112px - 136px;
+        background: Theme.surface;
+        Text {
+            x: 24px; y: 0; width: parent.width - 48px; height: 48px;
+            text: Phone.call-tones; color: Theme.on-surface; font-family: Theme.display; font-size: 32px;
+            horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+        }
+        for d[i] in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]: Key {
+            x: (root.width - 3 * min((root.width - 64px) / 3, 96px) - 24px) / 2 + mod(i, 3) * (min((root.width - 64px) / 3, 96px) + 12px);
+            y: 60px + floor(i / 3) * (min((root.height - 112px - 136px - 64px) / 4 - 10px, 64px) + 10px);
+            width: min((root.width - 64px) / 3, 96px); height: min((root.height - 112px - 136px - 64px) / 4 - 10px, 64px);
+            digit: d;
+            pressed-key(k) => { Phone.call-tones += k; Phone.tone(k); }
+        }
+    }
+    // landscape keypad: the right side, the whole height
+    property <length> kh: min(60px, (root.height - 48px - 3 * 8px) / 4);
+    property <length> kw: min(110px, (root.rw - 48px - 2 * 10px) / 3);
+    if root.pad && root.land: Rectangle {
+        x: root.rx; y: 0; width: root.rw; height: root.height;
+        for d[i] in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]: Key {
+            x: (root.rw - 3 * root.kw - 20px) / 2 + mod(i, 3) * (root.kw + 10px);
+            y: (root.height - 4 * root.kh - 24px) / 2 + 12px + floor(i / 3) * (root.kh + 8px);
+            width: root.kw; height: root.kh;
+            digit: d;
+            pressed-key(k) => { Phone.call-tones += k; Phone.tone(k); }
+        }
+    }
+    // controls: mute, keypad, speaker, hold
+    if !Phone.incoming && !root.pad: HorizontalLayout {
+        x: root.rx + 16px; width: root.rw - 32px; y: root.land ? root.height / 2 - 112px : root.height - 136px - 120px; height: 92px;
+        CallToggle { icon: Phone.call-muted ? Icons.mute : Icons.mic; label: Phone.call-muted ? @tr("Unmute") : @tr("Mute"); on: Phone.call-muted; clicked => { Phone.set-mute(!Phone.call-muted); } }
+        CallToggle { icon: Icons.keypad; label: @tr("Keypad"); on: false; clicked => { Phone.call-pad = true; } }
+        CallToggle { icon: Icons.speaker; label: @tr("Speaker"); on: Phone.call-speaker; clicked => { Phone.set-speaker(!Phone.call-speaker); } }
+        CallToggle { icon: Phone.call-held ? Icons.play : Icons.pause; label: Phone.call-held ? @tr("Resume") : @tr("Hold"); on: Phone.call-held; clicked => { Phone.set-hold(!Phone.call-held); } }
+    }
+    // end the call: a wide red pill (landscape keypad: under the name)
+    property <length> end-x: root.land ? (root.pad ? (root.lw - 120px) / 2 + 36px : root.rx + (root.rw - 120px) / 2) : (root.width - 120px) / 2;
+    property <length> end-y: root.land ? (root.pad ? root.height - 96px : root.height / 2 + 12px) : root.height - 136px;
+    if !Phone.incoming: Rectangle {
+        x: root.end-x; y: root.end-y; width: 120px; height: 72px;
+        border-radius: eta.pressed ? 20px : 36px;
+        background: eta.pressed ? Theme.error.darker(0.1) : Theme.error;
+        animate border-radius { duration: 300ms; easing: spring(0.35); }
+        accessible-role: button; accessible-label: @tr("End call");
+        Icon { d: Icons.hangup; tint: Theme.on-error; size: 30px; }
+        eta := TouchArea { clicked => { Phone.hangup(); } }
+    }
+    if root.pad: Rectangle {
+        x: root.end-x - 92px; y: root.end-y + 8px; width: 56px; height: 56px; border-radius: hta.pressed ? 16px : 28px;
+        background: Theme.container-high;
+        animate border-radius { duration: 300ms; easing: spring(0.35); }
+        accessible-role: button; accessible-label: @tr("Hide keypad");
+        Icon { d: Icons.expand-more; tint: Theme.on-surface; size: 26px; }
+        hta := TouchArea { clicked => { Phone.call-pad = false; } }
+    }
+}

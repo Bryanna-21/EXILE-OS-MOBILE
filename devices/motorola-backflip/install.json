@@ -1,0 +1,75 @@
+{
+  "_": "Motorola Backflip (MB300). The stock bootloader never enumerates USB in fastboot mode, so installs go through U-Boot (backflip-uboot), chainloaded from the recovery partition, which boots the Android-format image from the microSD. Nothing in internal storage is written for the bring-up images; reflashing the recovery restores the stock path.",
+  "methods": {
+    "sd": {
+      "name": {
+        "en": "Boot from microSD via U-Boot",
+        "it": "Avvio da microSD via U-Boot"
+      },
+      "summary": {
+        "en": "U-Boot lives in the recovery partition and offers mainline images from the microSD. The Android system partitions stay untouched; remove the card (or pick Android in the menu) to go back.",
+        "it": "U-Boot risiede nella partizione di recovery e offre le immagini mainline dalla microSD. Le partizioni Android non vengono toccate; togli la carta (o scegli Android nel menu) per tornare indietro."
+      },
+      "requirements": {
+        "en": [
+          "Motorola Backflip MB300 with root Android (CM7) already installed",
+          "A microSD card formatted FAT32",
+          "The adb tool on the computer",
+          "uboot-recovery.img and the EXILE OS boot image on the computer"
+        ],
+        "it": [
+          "Motorola Backflip MB300 con Android rootato (CM7) già installato",
+          "Una microSD formattata FAT32",
+          "Il tool adb sul computer",
+          "uboot-recovery.img e l'immagine di avvio di EXILE OS sul computer"
+        ]
+      },
+      "steps": [
+        {
+          "title": {
+            "en": "Write U-Boot to the recovery partition",
+            "it": "Scrivi U-Boot nella partizione di recovery"
+          },
+          "body": {
+            "en": "With Android running and root adb on: `adb push uboot-recovery.img /data/local/tmp/ && adb shell su -c 'dd if=/data/local/tmp/uboot-recovery.img of=/dev/block/mtdblock1'`. Keep the stock recovery image (cwm-recovery.img on the card) so you can write it back.",
+            "it": "Con Android attivo e adb rootato: `adb push uboot-recovery.img /data/local/tmp/ && adb shell su -c 'dd if=/data/local/tmp/uboot-recovery.img of=/dev/block/mtdblock1'`. Conserva la recovery originale (cwm-recovery.img sulla scheda) per poterla riscrivere."
+          }
+        },
+        {
+          "title": {
+            "en": "Put the boot image on the microSD",
+            "it": "Metti l'immagine di avvio sulla microSD"
+          },
+          "body": {
+            "en": "Copy `motus-mainline.img` (or the EXILE OS boot image) to the FAT32 card. U-Boot reads the file by name from the first partition; keep the file name from this port's release.",
+            "it": "Copia `motus-mainline.img` (o l'immagine di avvio di EXILE OS) sulla scheda FAT32. U-Boot legge il file per nome dalla prima partizione; mantieni il nome del file della release di questa porta."
+          }
+        },
+        {
+          "title": {
+            "en": "Boot into U-Boot",
+            "it": "Avvia U-Boot"
+          },
+          "body": {
+            "en": "Reboot holding Camera + Power (the stock bootloader picks recovery on that combo). The U-Boot menu appears after its timeout: pick the microSD entry. With a serial/UART3 cable you also get the console.",
+            "it": "Riavvia tenendo premuto Camera + Power (il bootloader originale sceglie la recovery con questa combinazione). Il menu di U-Boot compare dopo il timeout: scegli la voce microSD. Con un cavo seriale/UART3 hai anche la console."
+          }
+        },
+        {
+          "title": {
+            "en": "Log in over the USB cable",
+            "it": "Accedi via cavo USB"
+          },
+          "body": {
+            "en": "The phone answers on 192.168.0.202 over the USB cable (g_ether/cdc): `ssh root@192.168.0.202` from the computer (host key changes every boot in bring-up builds; telnet also works if you have no key yet).",
+            "it": "Il telefono risponde a 192.168.0.202 sul cavo USB (g_ether/cdc): `ssh root@192.168.0.202` dal computer (l'host key cambia a ogni boot nelle build di bring-up; telnet funziona finché non hai una chiave)."
+          }
+        }
+      ],
+      "revert": {
+        "en": "Remove the microSD, or write cwm-recovery.img back to the recovery partition the same way: the phone boots stock Android/CWM as before.",
+        "it": "Togli la microSD, oppure riscrivi cwm-recovery.img nella partizione di recovery allo stesso modo: il telefono avvia Android/CWM come prima."
+      }
+    }
+  }
+}

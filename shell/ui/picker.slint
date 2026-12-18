@@ -1,0 +1,96 @@
+import { Theme } from "theme.slint";
+import { Pick, PickEntry } from "data.slint";
+import { Icons } from "icons.slint";
+import { Icon, BottomSheet } from "components.slint";
+
+// The EXILE OS picker: the same folders as Files (Downloads, Pictures,
+// Music, Documents). Files to send to a site, or the folder a download goes
+// to. Swipe down, tap outside or the home gesture: nothing is chosen
+export component PickSheet inherits Rectangle {
+    property <bool> land: root.width > root.height;
+    sheet := BottomSheet {
+        width: root.width; height: root.height;
+        open: Pick.open;
+        sheet-height: root.land ? root.height - 24px : root.height * 0.8;
+        closed => { Pick.cancel(); }
+        // title and where we are
+        if Pick.can-up: Rectangle {
+            x: 12px; y: 18px; width: 44px; height: 44px; border-radius: 22px;
+            background: up.pressed ? Theme.state-pressed : transparent;
+            Icon { d: Icons.back; size: 22px; tint: Theme.on-surface; }
+            up := TouchArea { clicked => { Pick.up(); } }
+        }
+        Text {
+            x: Pick.can-up ? 64px : 24px; y: 18px; width: parent.width - self.x - 24px; height: 26px;
+            text: Pick.title; overflow: elide;
+            color: Theme.on-surface; font-family: Theme.display; font-size: 21px; font-weight: 500;
+        }
+        Text {
+            x: Pick.can-up ? 64px : 24px; y: 44px; width: parent.width - self.x - 24px; height: 18px;
+            text: Pick.where; overflow: elide;
+            color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px;
+        }
+        // the four folders, one tap away
+        Flickable {
+            x: 16px; y: 72px; width: parent.width - 32px; height: 40px;
+            viewport-width: Pick.roots.length * 128px;
+            for r[i] in Pick.roots: Rectangle {
+                x: i * 128px; width: 120px; height: 40px; border-radius: 20px;
+                background: Pick.where == r.name ? Theme.secondary-container : Theme.container-highest;
+                HorizontalLayout {
+                    padding-left: 12px; padding-right: 12px; spacing: 6px; alignment: center;
+                    Icon { d: r.glyph; size: 18px; tint: Pick.where == r.name ? Theme.on-secondary-container : Theme.on-surface-variant; y: 11px; }
+                    Text { text: r.name; color: Pick.where == r.name ? Theme.on-secondary-container : Theme.on-surface; font-family: Theme.body; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                }
+                TouchArea { clicked => { Pick.enter(r.path); } }
+            }
+        }
+        // the folder's content
+        list := Flickable {
+            y: 122px; height: sheet.panel-h - 122px - 84px;
+            viewport-height: Pick.entries.length * 60px + 12px;
+            for e[i] in Pick.entries: Rectangle {
+                property <bool> sel: e.on;
+                y: i * 60px; width: list.width; height: 60px;
+                background: ea.pressed ? Theme.state-pressed : sel ? Theme.secondary-container.with-alpha(0.6) : transparent;
+                Rectangle {
+                    x: 20px; width: 40px; height: 40px; border-radius: e.dir ? 14px : 20px;
+                    background: e.dir ? Theme.primary-container : Theme.container-highest;
+                    Icon { d: e.glyph; size: 22px; tint: e.dir ? Theme.on-primary-container : Theme.on-surface-variant; }
+                }
+                Text { x: 76px; y: 10px; width: parent.width - 76px - 60px; height: 22px; text: e.name; overflow: elide; color: Theme.on-surface; font-family: Theme.body; font-size: 16px; }
+                Text { x: 76px; y: 32px; width: parent.width - 76px - 60px; height: 18px; text: e.detail; overflow: elide; color: Theme.on-surface-variant; font-family: Theme.body; font-size: 13px; }
+                if !e.dir && Pick.multiple: Rectangle {
+                    x: parent.width - 48px; y: 17px; width: 26px; height: 26px; border-radius: 13px;
+                    background: sel ? Theme.primary : transparent;
+                    border-width: sel ? 0px : 2px; border-color: Theme.outline;
+                    if sel: Icon { d: Icons.check; size: 18px; tint: Theme.on-primary; }
+                }
+                ea := TouchArea { clicked => { if (e.dir) { Pick.enter(e.path); } else { Pick.toggle(e.path); } } }
+            }
+        }
+        if Pick.entries.length == 0: Text {
+            y: 150px; width: parent.width; text: Pick.folder-mode ? @tr("No folders in here") : @tr("Nothing in this folder");
+            color: Theme.on-surface-variant; font-family: Theme.body; font-size: 15px; horizontal-alignment: center;
+        }
+        // Cancel and the action
+        HorizontalLayout {
+            x: 20px; y: sheet.panel-h - 72px; width: parent.width - 40px; height: 48px; spacing: 10px; alignment: end;
+            Rectangle {
+                width: 110px; border-radius: 24px; background: cn.pressed ? Theme.state-pressed : transparent;
+                Text { text: @tr("Cancel"); color: Theme.primary; font-family: Theme.body; font-size: 15px; font-weight: 600; }
+                cn := TouchArea { clicked => { Pick.cancel(); } }
+            }
+            Rectangle {
+                property <bool> ready: Pick.folder-mode || Pick.chosen > 0;
+                width: Pick.folder-mode ? 160px : 130px; border-radius: 24px;
+                background: !self.ready ? Theme.container-highest : ok.pressed ? Theme.primary.darker(0.15) : Theme.primary;
+                Text {
+                    text: Pick.folder-mode ? @tr("Save here") : Pick.chosen > 1 ? @tr("Send ") + Pick.chosen : @tr("Send");
+                    color: parent.ready ? Theme.on-primary : Theme.on-surface-variant; font-family: Theme.body; font-size: 15px; font-weight: 600;
+                }
+                ok := TouchArea { enabled: parent.ready; clicked => { Pick.done(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+name: Driver work
+description: Take on a piece of hardware (modem, audio, NFC, camera, sleep...)
+labels: [driver]
+body:
+  - type: input
+    id: hw
+    attributes: {label: Hardware, placeholder: "Modem: calls and SMS"}
+    validations: {required: true}
+  - type: input
+    id: device
+    attributes: {label: Device, placeholder: "Lumia 735, Galaxy S4, OnePlus 6T..."}
+    validations: {required: true}
+  - type: textarea
+    id: plan
+    attributes: {label: Plan, description: "Kernel driver, device tree, userspace, shell: what you'll change"}

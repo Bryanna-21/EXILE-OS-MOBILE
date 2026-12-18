@@ -1,0 +1,86 @@
+#!/bin/sh
+# Charging on the Lumia 735 (pm8226 charger, qcom_smbb driver).
+#
+# Found on the phone (0.4.72): the Nokia bootloader leaves the charger
+# watchdog on, and locked (the driver's "watchdog off" write does not stick).
+# Nobody pets it, so it stops charging within ~30 s; the driver never starts
+# it again. What works: pet the watchdog (0x1064 = 0x80) every few seconds
+# and kick the charge state machine (CHG_CTRL 0x1049 off/on) when it stopped.
+# Measured: fast charge on, BATFET on, status Charging.
+# Also cleared once: BATFET low power mode and the CHGR overrides the
+# bootloader leaves set. Never touches the USB path (0x13xx).
+# PMIC registers through the regmap in debugfs (kernel patch 0004).
+#
+# Turn it off: touch /var/lib/cheip/charge-off
+
+# Lumia 735 only (msm8226/msm8926): other phones have their own hardware
+grep -qaE 'qcom,msm8(2|9)26' /proc/device-tree/compatible 2>/dev/null || exit 0
+
+LOG=/var/log/cheip-charge.txt
+[ -e /var/lib/cheip/charge-off ] && exit 0
+mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+
+log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
+
+# PMIC (SPMI slave 0) regmap. Found by its name, never by reading it
+REGS=""
+for i in 1 2 3 4 5 6; do
+	[ -e /sys/kernel/debug/regmap/0-00/registers ] && { REGS=/sys/kernel/debug/regmap/0-00/registers; break; }
+	sleep 5
+done
+if [ -z "$REGS" ]; then log "no PMIC regmap in debugfs"; exit 0; fi
+
+# Only single register writes. Never read the regmap "registers" file: it
+# reads all 65536 PMIC addresses over SPMI, thousands are denied, and every
+# read flooded the kernel log and froze the phone (0.4.72)
+wr() { echo "$1 $2" > "$REGS" 2>/dev/null; }
+sec() { wr "$(printf %x $(( 0x$1 & 0xff00 | 0xd0 )))" a5; }
+
+usb_in() {
+	for p in /sys/class/power_supply/*; do
+		case "$(cat "$p/type" 2>/dev/null)" in USB|Mains)
+			[ "$(cat "$p/online" 2>/dev/null)" = 1 ] && return 0 ;;
+		esac
+	done
+	return 1
+}
+vbat() {
+	for d in /sys/bus/iio/devices/*; do
+		[ -e "$d/in_voltage6_raw" ] || continue
+		r6=$(cat "$d/in_voltage6_raw"); r14=$(cat "$d/in_voltage14_raw"); r10=$(cat "$d/in_voltage10_raw")
+		[ "$r10" -gt "$r14" ] 2>/dev/null && { echo $(( (r6 - r14) * 1250000 / (r10 - r14) * 3 / 1000 )); return; }
+	done
+	echo 0
+}
+bat_status() { cat /sys/class/power_supply/smbb-bif/status 2>/dev/null || echo Unknown; }
+
+# One time: BATFET out of low power mode, bootloader overrides off
+wr 1293 00
+sec 10ed; wr 10ed 00
+sec 10e3; wr 10e3 00
+sec 10ee; wr 10ee 00
+log "start"
+
+was=""
+kicks=0
+while :; do
+	if usb_in; then
+		wr 1064 80                  # pet the charger watchdog
+		st=$(bat_status)
+		case "$st" in Charging|Full) ;; *)
+			# Not charging: start the state machine again
+			wr 104a 80
+			wr 1049 00; sleep 1; wr 1049 80; wr 1064 80
+			kicks=$((kicks + 1))
+			sleep 3; st=$(bat_status) ;;
+		esac
+		[ "on $st" != "$was" ] && log "cable in: $st vbat=$(vbat)mV kicks=$kicks"
+		was="on $st"
+		sleep 6
+	else
+		[ "$was" != off ] && log "cable out: vbat=$(vbat)mV"
+		# unplugged: nothing to pet, a look every 10 s is enough
+		was=off; kicks=0
+		sleep 10
+	fi
+done

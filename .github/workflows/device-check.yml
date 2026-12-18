@@ -1,0 +1,49 @@
+# A pull request that adds or changes a device folder: is it complete, and
+# does it touch anything else? Runs the PR's files without any secret.
+name: Device check
+on:
+  # every pull request, so the check can be required on main: one that does
+  # not touch devices/ passes at once
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Device check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: What the pull request changes
+        id: what
+        run: |
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/changed
+          cat /tmp/changed
+          dirs=$(grep '^devices/' /tmp/changed | cut -d/ -f2 | sort -u | tr '\n' ' ')
+          echo "devices=$dirs" >> "$GITHUB_OUTPUT"
+          # only device folders: such a pull request can go in by itself
+          if grep -qv '^devices/' /tmp/changed; then echo "only=no" >> "$GITHUB_OUTPUT"; else echo "only=yes" >> "$GITHUB_OUTPUT"; fi
+          if [ "$(echo $dirs | wc -w)" -ne 1 ]; then echo "one=no" >> "$GITHUB_OUTPUT"; else echo "one=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Device folder complete
+        run: |
+          for d in ${{ steps.what.outputs.devices }}; do
+            [ -d "devices/$d" ] && python3 tools/device_check.py "devices/$d"
+          done
+      - name: Ports change only their own device folder
+        if: steps.what.outputs.devices != ''
+        run: |
+          if [ "${{ steps.what.outputs.only }}" != yes ] || [ "${{ steps.what.outputs.one }}" != yes ]; then
+            echo "::error::A device pull request changes only its own folder, devices/<codename>/. Build scripts and install steps go there too: see docs/OFFICIAL-PORTS.md. Changes to the shared system go in a separate pull request."
+            grep -v "^devices/${{ steps.what.outputs.devices }}" /tmp/changed | sed 's/^/outside the folder: /' || true
+            exit 1
+          fi
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Device check"
+            echo "Devices: ${{ steps.what.outputs.devices }}"
+            echo "Only device files: ${{ steps.what.outputs.only }}, one device: ${{ steps.what.outputs.one }}"
+            echo
+            echo "A new device is added by the owner. Changes to a device already in EXILE OS, made by its maintainer and touching only its folder, go in by themselves."
+          } >> "$GITHUB_STEP_SUMMARY"

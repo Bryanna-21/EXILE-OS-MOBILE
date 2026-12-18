@@ -1,0 +1,67 @@
+{
+  "_": "Install steps for the YT3 variants of the Lenovo Yoga Tab 3. The tablet chainloads lk2nd from the Android bootloader via fastboot, then EXILE OS boots from a microSD. The eMMC (and whatever OS is on it) is never touched; remove the card to go back.",
+  "methods": {
+    "sd": {
+      "name": {
+        "en": "Boot from microSD",
+        "it": "Avvio da microSD"
+      },
+      "summary": {
+        "en": "Keeps whatever is on the eMMC. EXILE OS runs from a microSD, chainloaded by lk2nd over fastboot.",
+        "it": "Mantiene quello che c'è nella memoria interna. EXILE OS parte da una microSD, caricata da lk2nd via fastboot."
+      },
+      "requirements": {
+        "en": [
+          "Yoga Tab 3 YT3-850F (8\" WiFi) or YT3-X50F (10\" LTE)",
+          "A microSD card, 16 GB or more",
+          "A USB cable between the tablet and the computer",
+          "The bootloader already unlocked (Lenovo does not lock it on retail units)",
+          "fastboot installed on the computer"
+        ],
+        "it": [
+          "Yoga Tab 3 YT3-850F (8\" WiFi) o YT3-X50F (10\" LTE)",
+          "Una microSD da 16 GB o più",
+          "Un cavo USB tra tablet e computer",
+          "Bootloader già sbloccato (Lenovo non lo blocca sulle unità retail)",
+          "fastboot installato sul computer"
+        ]
+      },
+      "steps": [
+        {
+          "title": {
+            "en": "Write EXILE OS to the microSD",
+            "it": "Scrivi EXILE OS sulla microSD"
+          },
+          "body": {
+            "en": "Put the microSD into the computer. The installer writes the EXILE OS image to it (everything on the card is erased).",
+            "it": "Inserisci la microSD nel computer. L'installer ci scrive sopra l'immagine di EXILE OS (tutto quello che c'era si perde)."
+          }
+        },
+        {
+          "title": {
+            "en": "Reboot the tablet into fastboot",
+            "it": "Riavvia il tablet in fastboot"
+          },
+          "body": {
+            "en": "With the tablet off, hold Power + Volume Down until the fastboot screen appears. Or from a running Linux session on the tablet: `sudo reboot bootloader`.",
+            "it": "A tablet spento, tieni premuto Power + Volume Giù finché non compare la schermata fastboot. Oppure da Linux già avviato sul tablet: `sudo reboot bootloader`."
+          }
+        },
+        {
+          "title": {
+            "en": "Fastboot-boot lk2nd (RAM only, nothing is written)",
+            "it": "Avvia lk2nd in RAM (niente viene scritto)"
+          },
+          "body": {
+            "en": "Plug the tablet into the computer. The installer runs `fastboot boot lk2nd-msm8909.img`. The tablet shows the lk2nd screen; after a few seconds it chainloads EXILE OS from the microSD.",
+            "it": "Collega il tablet al computer. L'installer esegue `fastboot boot lk2nd-msm8909.img`. Il tablet mostra la schermata di lk2nd; dopo qualche secondo carica EXILE OS dalla microSD."
+          }
+        }
+      ],
+      "revert": {
+        "en": "Remove the microSD, reboot the tablet. It starts the OS that is on the eMMC as before.",
+        "it": "Togli la microSD, riavvia il tablet. Riparte il sistema che era già nella memoria interna."
+      }
+    }
+  }
+}

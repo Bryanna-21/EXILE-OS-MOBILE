@@ -1,0 +1,11 @@
+--- a/drivers/base/regmap/regmap-debugfs.c	2026-11-29 19:56:35.965514453 +0100
++++ b/drivers/base/regmap/regmap-debugfs.c	2026-11-29 19:56:35.973377937 +0100
+@@ -290,7 +290,7 @@
+ 				   count, ppos);
+ }
+ 
+-#undef REGMAP_ALLOW_WRITE_DEBUGFS
++#define REGMAP_ALLOW_WRITE_DEBUGFS
+ #ifdef REGMAP_ALLOW_WRITE_DEBUGFS
+ /*
+  * This can be dangerous especially when we have clients such as

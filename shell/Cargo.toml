@@ -1,0 +1,119 @@
+[package]
+name = "cheip-shell"
+version = "0.0.0"
+edition = "2021"
+description = "Shell di EXILE OS per i Lumia MSM8x26"
+license = "GPL-3.0-or-later"
+build = "build.rs"
+
+[lib]
+name = "cheip_shell"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "cheip-shell"
+path = "src/main.rs"
+
+[[bin]]
+name = "cheip-screens"
+path = "src/bin/screens.rs"
+required-features = ["screens"]
+
+[[bin]]
+name = "wltest"
+required-features = ["native"]
+
+[[bin]]
+name = "camtest"
+required-features = ["native"]
+
+[features]
+default = ["desktop"]
+# Sviluppo su PC: finestra 360x640
+desktop = ["native", "slint/backend-winit", "slint/renderer-femtovg", "slint/renderer-software", "slint/software-renderer-path"]
+# Telefono: DRM/KMS diretto, niente compositor. GLES con freedreno, software su simpledrm
+device = [
+    "native",
+    "slint/backend-linuxkms",
+    "slint/backend-linuxkms-libinput",
+    "slint/backend-linuxkms-noseat",
+    "dep:i-slint-backend-linuxkms",
+    "slint/renderer-femtovg",
+    "slint/renderer-software",
+    "slint/software-renderer-path",
+]
+# Telefono con Skia (Ganesh GLES) sul pipe MDP: meno CPU per frame di FemtoVG
+device-skia = ["device", "slint/renderer-skia-opengl"]
+# Tutto ciò che parla col sistema: GStreamer, rete, tag audio
+native = ["dep:smithay", "dep:sha2", "dep:ring", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video", "dep:lofty", "dep:ureq", "dep:libc", "dep:rustls", "dep:webpki-roots", "dep:mailparse", "dep:grammers-client", "dep:grammers-session", "dep:grammers-mtsender", "dep:tokio", "dep:tiny-skia", "dep:flate2", "dep:num-bigint", "dep:sha1", "dep:getrandom", "dep:vte"]
+# Demo interattiva nel browser (WebAssembly), con file e media finti incorporati
+web = ["slint/backend-winit", "slint/renderer-femtovg", "dep:wasm-bindgen", "dep:web-sys", "chrono/wasmbind"]
+# Screenshot headless delle schermate
+screens = ["native", "dep:i-slint-core", "slint/renderer-software", "slint/software-renderer-path", "slint/software-renderer-systemfonts"]
+
+[dependencies]
+sha2 = { version = "0.10", optional = true }
+# The vault (saved passwords under the screen lock): the same ring rustls uses
+ring = { version = "0.17", optional = true }
+# Wayland compositor for outside apps (browser, Android via Waydroid): protocol side only, the shell draws
+smithay = { version = "0.7", default-features = false, features = ["wayland_frontend"], optional = true }
+web-time = "1"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-18", "image-default-formats"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+ureq = { version = "2", default-features = false, features = ["tls", "json", "gzip"], optional = true }
+scraper = { version = "0.20", default-features = false }
+url = "2"
+percent-encoding = "2"
+# Solo per gli screenshot headless: il backend del telefono abilita già i decoder
+i-slint-core = { version = "=1.19.1", features = ["image-decoders"], optional = true }
+# EXILE OS patch (vendor/): turn the screen at runtime for auto-rotate
+i-slint-backend-linuxkms = { version = "=1.19.1", default-features = false, optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
+gstreamer-video = { version = "0.25", optional = true }
+lofty = { version = "0.25", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Navigator", "AudioContext", "BaseAudioContext", "AudioNode", "AudioParam", "AudioDestinationNode", "OscillatorNode", "OscillatorType", "GainNode", "AudioScheduledSourceNode"] }
+libc = { version = "0.2", optional = true }
+vte = { version = "0.15", optional = true }
+# Maps: vector tiles drawn into pictures, and tiles that come gzipped
+tiny-skia = { version = "0.11", optional = true }
+flate2 = { version = "1", optional = true }
+# Novagram calls: the Diffie-Hellman keys and their fingerprint
+num-bigint = { version = "0.4", optional = true }
+sha1 = { version = "0.10", optional = true }
+getrandom = { version = "0.2", optional = true }
+# Mail (IMAP and SMTP over TLS): the same rustls ureq already brings
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+webpki-roots = { version = "0.26", optional = true }
+mailparse = { version = "0.16", optional = true }
+# Novagram (Telegram, MTProto in Rust): the app's own files are in apps/novagram
+grammers-client = { version = "0.12", optional = true }
+grammers-session = { version = "0.12", default-features = false, features = ["serde"], optional = true }
+grammers-mtsender = { version = "0.12", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net"], optional = true }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+once_cell = "1"
+material-colors = { version = "0.5.0", features = ["quantize"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+# unwind: a panic in a background reader must not take the whole interface down
+panic = "unwind"
+
+# EXILE OS: linuxkms with double-buffered dumb buffers (partial redraws on the phone)
+[patch.crates-io]
+i-slint-backend-linuxkms = { path = "vendor/i-slint-backend-linuxkms-1.19.1" }
+i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia-1.19.1" }
+smithay = { path = "vendor/smithay-0.7.0" }

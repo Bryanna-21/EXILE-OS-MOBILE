@@ -1,0 +1,25 @@
+sched/cpufreq: schedutil reaches the boost steps
+
+With frequency invariance the reference frequency is the top speed at
+boot. Boost steps turned on later sit above it, so a fully loaded CPU
+never asked for more than that (Lumia 735: 1.19 GHz with the overclock on,
+1.40 GHz by hand worked). Use the current top speed while boost is on.
+
+diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
+index 461242ec9..818ab5c6e 100644
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -153,6 +153,13 @@ unsigned long get_capacity_ref_freq(struct cpufreq_policy *policy)
+ {
+ 	unsigned int freq = arch_scale_freq_ref(policy->cpu);
+ 
++	/*
++	 * Boost steps switched on after boot are above the reference the CPU
++	 * capacity was computed with: full load would never ask for more than
++	 * the old top speed (Lumia 735 stayed at 1.19 GHz with the overclock on)
++	 */
++	if (freq && policy->boost_enabled && policy->cpuinfo.max_freq > freq)
++		return policy->cpuinfo.max_freq;
+ 	if (freq)
+ 		return freq;
+ 

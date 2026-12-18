@@ -1,0 +1,361 @@
+diff --git a/app/aboot/aboot.c b/app/aboot/aboot.c
+index b44a5c2..714c80f 100644
+--- a/app/aboot/aboot.c
++++ b/app/aboot/aboot.c
+@@ -5486,6 +5486,24 @@ void aboot_fastboot_register_commands(void)
+ 	}
+ }
+ 
++#ifdef CHEIP_FASTBOOT_WINDOW
++extern volatile int cheip_fastboot_seen;
++static int cheip_autoboot(void *arg)
++{
++	thread_sleep(CHEIP_FASTBOOT_WINDOW);
++	if (cheip_fastboot_seen)
++		return 0;
++	dprintf(ALWAYS, "EXILE OS: no host, booting\n");
++	fastboot_stop();
++#if WITH_LK2ND_BOOT
++	lk2nd_boot();
++#endif
++	dprintf(ALWAYS, "EXILE OS: nothing to boot, back to fastboot\n");
++	fastboot_init(target_get_scratch_address(), target_get_max_flash_size());
++	return 0;
++}
++#endif
++
+ void aboot_init(const struct app_descriptor *app)
+ {
+ 	unsigned reboot_mode = 0;
+@@ -5577,8 +5595,17 @@ void aboot_init(const struct app_descriptor *app)
+ 	 * Check power off reason if user force reset,
+ 	 * if yes phone will do normal boot.
+ 	 */
++#ifdef CHEIP_FASTBOOT_WINDOW
++	/*
++	 * EXILE OS on Lumia: the volume keys at power-on belong to the Nokia UEFI.
++	 * Start fastboot first; if no host talks to us within the window, boot.
++	 */
++	boot_into_fastboot = true;
++	goto normal_boot;
++#else
+ 	if (is_user_force_reset())
+ 		goto normal_boot;
++#endif
+ 
+ 	/* Check if we should do something other than booting up */
+ 	if (keys_get_state(KEY_VOLUMEUP) && keys_get_state(KEY_VOLUMEDOWN))
+@@ -5735,6 +5762,9 @@ fastboot:
+ 	/* initialize and start fastboot */
+ #if !VERIFIED_BOOT_2
+ 	fastboot_init(target_get_scratch_address(), target_get_max_flash_size());
++#ifdef CHEIP_FASTBOOT_WINDOW
++	thread_resume(thread_create("cheip-autoboot", cheip_autoboot, NULL, DEFAULT_PRIORITY, DEFAULT_STACK_SIZE));
++#endif
+ #else
+ 	/* Add salt buffer offset at start of image address to copy VB salt */
+ 	fastboot_init(ADD_SALT_BUFF_OFFSET(target_get_scratch_address()),
+diff --git a/app/aboot/fastboot.c b/app/aboot/fastboot.c
+index c6b8e90..110c29f 100644
+--- a/app/aboot/fastboot.c
++++ b/app/aboot/fastboot.c
+@@ -70,7 +70,7 @@ static struct udc_endpoint *fastboot_endpoints[2];
+ static struct udc_device surf_udc_device = {
+ 	.vendor_id    = 0x18d1,
+ 	.product_id   = 0xD00D,
+-	.version_id   = 0x0100,
++	.version_id   = 0x0C05, /* EXILE OS: new id, Windows reads the MS OS descriptors again */
+ 	.manufacturer = "Google",
+ 	.product      = "Android",
+ };
+@@ -552,6 +552,8 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
+ 	fastboot_okay("");
+ }
+ 
++volatile int cheip_fastboot_seen;
++
+ static void fastboot_command_loop(void)
+ {
+ 	struct fastboot_cmd *cmd;
+@@ -582,6 +584,7 @@ again:
+ 		if (r < 0) break;
+ 		buffer[r] = 0;
+ 		dprintf(INFO,"fastboot: %s\n", buffer);
++		cheip_fastboot_seen = 1;
+ 
+ #if CHECK_BAT_VOLTAGE
+ 		/* check battery voltage before erase or flash image */
+diff --git a/lk2nd/boot/extlinux.c b/lk2nd/boot/extlinux.c
+index 5bcf607..e0c9747 100644
+--- a/lk2nd/boot/extlinux.c
++++ b/lk2nd/boot/extlinux.c
+@@ -371,6 +371,12 @@ static bool expand_conf(struct label *label, const char *root)
+ {
+ 	const char *const *dtbfiles = lk2nd_device_get_dtb_hints();
+ 	int i = 0;
++#ifdef LK2ND_DTB_HINT
++	/* EXILE OS: lk1st on Lumia has no bundled device DTB to take hints from */
++	static const char *const cheip_hints[] = { LK2ND_DTB_HINT, NULL };
++	if (!dtbfiles)
++		dtbfiles = cheip_hints;
++#endif
+ 
+ 	/* Cant boot without any kernel. */
+ 	if (!label->kernel) {
+diff --git a/lk2nd/boot/rules.mk b/lk2nd/boot/rules.mk
+index 14d2676..5866c9c 100644
+--- a/lk2nd/boot/rules.mk
++++ b/lk2nd/boot/rules.mk
+@@ -15,3 +15,7 @@ OBJS += \
+ LK2ND_BOOT_MEM_SIZE ?= 0x03200000
+ 
+ DEFINES += LK2ND_BOOT_MEM_SIZE=$(LK2ND_BOOT_MEM_SIZE)
++
++ifneq ($(LK2ND_DTB_HINT),)
++DEFINES += LK2ND_DTB_HINT="$(LK2ND_DTB_HINT)"
++endif
+diff --git a/lk2nd/display/rules.mk b/lk2nd/display/rules.mk
+index 177b20d..fa80924 100644
+--- a/lk2nd/display/rules.mk
++++ b/lk2nd/display/rules.mk
+@@ -13,3 +13,7 @@ include $(LOCAL_DIR)/panel/rules.mk
+ else
+ $(error Please specify the display with LK2ND_DISPLAY option)
+ endif
++
++ifneq ($(LK2ND_SIMPLEFB_DEFAULT),)
++DEFINES += LK2ND_SIMPLEFB_DEFAULT="$(LK2ND_SIMPLEFB_DEFAULT)"
++endif
+diff --git a/lk2nd/display/simplefb.c b/lk2nd/display/simplefb.c
+index 12af15d..bee4764 100644
+--- a/lk2nd/display/simplefb.c
++++ b/lk2nd/display/simplefb.c
+@@ -37,8 +37,14 @@ static int lk2nd_simplefb_dt_update(void *dtb, const char *cmdline,
+ 	if (boot_type & (BOOT_DOWNSTREAM | BOOT_LK2ND))
+ 		return 0;
+ 
+-	if (!lk2nd_cmdline_scan_arg(cmdline, "lk2nd.pass-simplefb", args, sizeof(args)))
++	if (!lk2nd_cmdline_scan_arg(cmdline, "lk2nd.pass-simplefb", args, sizeof(args))) {
++#ifdef LK2ND_SIMPLEFB_DEFAULT
++		/* EXILE OS: Lumia always needs the UEFI screen handed to Linux */
++		strlcpy(args, LK2ND_SIMPLEFB_DEFAULT, sizeof(args));
++#else
+ 		return 0;
++#endif
++	}
+ 
+ 	if (IS_ENABLED(LK2ND_DISPLAY_CONT_SPLASH)) {
+ 		if (strstr(args, "autorefresh")) {
+diff --git a/lk2nd/fastboot/cheip.c b/lk2nd/fastboot/cheip.c
+new file mode 100644
+index 0000000..6d38d67
+--- /dev/null
++++ b/lk2nd/fastboot/cheip.c
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/* EXILE OS: installazione sulla microSD interna dal sito, via WebUSB fastboot */
++
++#include <debug.h>
++#include <fastboot.h>
++#include <lib/bio.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <lk2nd/hw/bdev.h>
++
++static bdev_t *sd_open(void)
++{
++	static bool init_done;
++	bdev_t *b = bio_open("mmc2");
++
++	if (!b && !init_done) {
++		init_done = true;
++		lk2nd_bdev_init();
++		b = bio_open("mmc2");
++	}
++	return b;
++}
++
++/* fastboot oem sd-info  ->  "<blocchi> <dimensione blocco>" */
++static void cmd_oem_sd_info(const char *arg, void *data, unsigned sz)
++{
++	char resp[64];
++	bdev_t *b = sd_open();
++
++	if (!b) {
++		fastboot_fail("no sd card");
++		return;
++	}
++	snprintf(resp, sizeof(resp), "%u %u", (unsigned)b->block_count, (unsigned)b->block_size);
++	bio_close(b);
++	fastboot_info(resp);
++	fastboot_okay(resp);
++}
++FASTBOOT_REGISTER("oem sd-info", cmd_oem_sd_info);
++
++/* fastboot oem sd-write <settore esadecimale>: scrive i dati scaricati */
++static void cmd_oem_sd_write(const char *arg, void *data, unsigned sz)
++{
++	unsigned long sector;
++	unsigned count;
++	bdev_t *b;
++	ssize_t ret;
++
++	while (*arg == ' ')
++		arg++;
++	if (!*arg || !sz) {
++		fastboot_fail("usage: download, then oem sd-write <sector-hex>");
++		return;
++	}
++	sector = strtoul(arg, NULL, 16);
++
++	b = sd_open();
++	if (!b) {
++		fastboot_fail("no sd card");
++		return;
++	}
++
++	count = (sz + b->block_size - 1) / b->block_size;
++	if (count * b->block_size != sz)
++		memset((uint8_t *)data + sz, 0, count * b->block_size - sz);
++
++	if (sector + count > b->block_count) {
++		bio_close(b);
++		fastboot_fail("beyond end of sd card");
++		return;
++	}
++
++	ret = bio_write_block(b, data, sector, count);
++	bio_close(b);
++
++	if (ret != (ssize_t)(count * b->block_size)) {
++		fastboot_fail("sd write failed");
++		return;
++	}
++	fastboot_okay("");
++}
++FASTBOOT_REGISTER("oem sd-write", cmd_oem_sd_write);
+diff --git a/lk2nd/fastboot/rules.mk b/lk2nd/fastboot/rules.mk
+index b0d7725..2829288 100644
+--- a/lk2nd/fastboot/rules.mk
++++ b/lk2nd/fastboot/rules.mk
+@@ -5,6 +5,7 @@ OBJS += \
+ 	$(LOCAL_DIR)/fetch.o \
+ 	$(LOCAL_DIR)/hash.o \
+ 	$(LOCAL_DIR)/misc.o \
++	$(LOCAL_DIR)/cheip.o \
+ 
+ ifneq ($(filter DISPLAY_SPLASH_SCREEN=1,$(DEFINES)),)
+ OBJS += \
+diff --git a/lk2nd/hw/bdev/mmc_sdhci.c b/lk2nd/hw/bdev/mmc_sdhci.c
+index 730a9c3..3d20eb7 100644
+--- a/lk2nd/hw/bdev/mmc_sdhci.c
++++ b/lk2nd/hw/bdev/mmc_sdhci.c
+@@ -55,6 +55,30 @@ static ssize_t lk2nd_mmc_sdhci_bdev_read_block(struct bdev *bdev, void *buf, bnu
+ 	return count * block_size;
+ }
+ 
++/* EXILE OS: scrittura sulla microSD per l'installer via fastboot */
++static ssize_t lk2nd_mmc_sdhci_bdev_write_block(struct bdev *bdev, const void *buf, bnum_t block, uint count)
++{
++	struct mmc_bdev *dev = container_of(bdev, struct mmc_bdev, dev);
++	uint32_t block_size = dev->dev.block_size;
++	uint32_t max = SDHCI_ADMA_MAX_TRANS_SZ / block_size;
++	uint8_t *sptr = (uint8_t *)buf;
++	uint64_t blk = block;
++	uint left = count;
++
++	arch_clean_invalidate_cache_range((addr_t)buf, count * block_size);
++
++	while (left) {
++		uint n = left > max ? max : left;
++		if (mmc_sdhci_write(dev->mmc, sptr, blk, n))
++			return ERR_IO;
++		sptr += n * block_size;
++		blk += n;
++		left -= n;
++	}
++
++	return count * block_size;
++}
++
+ void lk2nd_mmc_sdhci_bio_register(void)
+ {
+ 	struct mmc_bdev *bdev = malloc(sizeof(*bdev));
+@@ -75,6 +99,7 @@ void lk2nd_mmc_sdhci_bio_register(void)
+ 
+ 	bdev->mmc = mmc;
+ 	bdev->dev.read_block = lk2nd_mmc_sdhci_bdev_read_block;
++	bdev->dev.write_block = lk2nd_mmc_sdhci_bdev_write_block;
+ 
+ 	bio_register_device(&bdev->dev);
+ 	partition_publish(name, 0);
+diff --git a/lk2nd/project/lk1st.mk b/lk2nd/project/lk1st.mk
+index 688ae73..c060c27 100644
+--- a/lk2nd/project/lk1st.mk
++++ b/lk2nd/project/lk1st.mk
+@@ -13,3 +13,7 @@ endif
+ else
+ $(info NOTE: Device module is disabled without bundling a device DTB (LK2ND_BUNDLE_DTB))
+ endif
++
++ifneq ($(CHEIP_FASTBOOT_WINDOW),)
++DEFINES += CHEIP_FASTBOOT_WINDOW=$(CHEIP_FASTBOOT_WINDOW)
++endif
+diff --git a/lk2nd/ramoops/ramoops.c b/lk2nd/ramoops/ramoops.c
+index 39cee71..5373e42 100644
+--- a/lk2nd/ramoops/ramoops.c
++++ b/lk2nd/ramoops/ramoops.c
+@@ -62,8 +62,14 @@ static int lk2nd_ramoops_dt_update(void *dtb, const char *cmdline, enum boot_typ
+ 	if (boot_type & (BOOT_DOWNSTREAM | BOOT_LK2ND))
+ 		return 0;
+ 
+-	if (!lk2nd_cmdline_scan_arg(cmdline, "lk2nd.pass-ramoops", args, sizeof(args)))
++	if (!lk2nd_cmdline_scan_arg(cmdline, "lk2nd.pass-ramoops", args, sizeof(args))) {
++#ifdef LK2ND_RAMOOPS_DEFAULT
++		/* EXILE OS: always keep the kernel log for the web installer to read */
++		strlcpy(args, LK2ND_RAMOOPS_DEFAULT, sizeof(args));
++#else
+ 		return 0;
++#endif
++	}
+ 
+ 	get_ramoops_region(&region);
+ 
+diff --git a/lk2nd/ramoops/rules.mk b/lk2nd/ramoops/rules.mk
+index d8856fb..be7070f 100644
+--- a/lk2nd/ramoops/rules.mk
++++ b/lk2nd/ramoops/rules.mk
+@@ -4,3 +4,7 @@ MODULES += lib/libfdt
+ 
+ OBJS += \
+ 	$(LOCAL_DIR)/ramoops.o \
++
++ifneq ($(LK2ND_RAMOOPS_DEFAULT),)
++DEFINES += LK2ND_RAMOOPS_DEFAULT="$(LK2ND_RAMOOPS_DEFAULT)"
++endif
+diff --git a/platform/msm_shared/hsusb.c b/platform/msm_shared/hsusb.c
+index 364d290..fb7afc8 100644
+--- a/platform/msm_shared/hsusb.c
++++ b/platform/msm_shared/hsusb.c
+@@ -540,6 +540,19 @@ static void handle_setup(struct udc_endpoint *ept)
+ 	DBG("handle_setup type=0x%02x req=0x%02x val=%d idx=%d len=%d (%s)\n",
+ 	    s.type, s.request, s.value, s.index, s.length, reqname(s.request));
+ 
++	/* EXILE OS: MS OS 1.0 descriptors, Windows binds WinUSB by itself (WebUSB) */
++	if (s.type == DEVICE_READ && s.request == GET_DESCRIPTOR && s.value == 0x03EE) {
++		static const unsigned char msft[18] = { 18, 3, 'M',0,'S',0,'F',0,'T',0,'1',0,'0',0,'0',0, 0x43, 0 };
++		setup_tx((void *)msft, s.length < 18 ? s.length : 18);
++		return;
++	}
++	if (s.type == 0xC0 && s.request == 0x43 && s.index == 4) {
++		static const unsigned char compat[40] = { 40,0,0,0, 0,1, 4,0, 1, 0,0,0,0,0,0,0,
++			0, 1, 'W','I','N','U','S','B',0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0 };
++		setup_tx((void *)compat, s.length < 40 ? s.length : 40);
++		return;
++	}
++
+ 	switch (SETUP(s.type, s.request)) {
+ 	case SETUP(DEVICE_READ, GET_STATUS):
+ 		{

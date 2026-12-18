@@ -1,0 +1,220 @@
+#!/bin/sh
+# EXILE OS USB link to the PC: one composite gadget with
+#  - a serial port (CDC ACM): the installer site reads it with Web Serial and
+#    saves what the phone prints (kernel log, Cheip logs) to Downloads
+#  - a network port (CDC NCM): the phone is 172.16.42.1, the PC gets an address
+#  - file transfer (MTP, umtprd), when switched on in Settings: the phone
+#    shows up in File Explorer with the user's folders. Only added when
+#    umtprd is ready, so a problem there never costs the serial port and
+#    the network
+LOG=/var/log/cheip-usb.txt
+# MTP: FunctionFS endpoints come from umtprd; the function joins the gadget
+# only once umtprd has written its descriptors (otherwise the bind fails).
+# Off unless switched on in Settings > Connected devices (/var/lib/cheip/mtp).
+# 0.4.86 froze the phone as soon as the PC talked to it: umtprd then had the
+# whole home (Android's thousands of files), inotify (beta) and 1 MB
+# buffers. Now: only the user's folders, no inotify, small buffers, low
+# priority
+mtp_start() {
+	command -v umtprd >/dev/null || { echo "mtp: umtprd missing"; return 1; }
+	[ -e "$G/cheip/configs/c.1/ffs.mtp" ] && return 0
+	mkdir -p "$G/cheip/functions/ffs.mtp" 2>/dev/null
+	mkdir -p /dev/ffs-mtp
+	mountpoint -q /dev/ffs-mtp || mount -t functionfs mtp /dev/ffs-mtp 2>/dev/null
+	mountpoint -q /dev/ffs-mtp || { echo "mtp: functionfs not mounted"; return 1; }
+	mkdir -p /etc/umtprd
+	# the folders of the user the shell runs as (same rule as cheip-shell's
+	# init script): with uid 10000 hard coded, the PC wrote into a home that
+	# Files never showed
+	U=$(sed -n 's/^cheip_user="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/conf.d/cheip-shell 2>/dev/null)
+	# the first user in wheel that is not root (with root listed first the
+	# PC wrote into /root, which Music and Files never show: #150)
+	[ -n "$U" ] || U=$(getent group wheel | cut -d: -f4 | tr ',' '\n' | grep -v '^root$' | head -n 1)
+	[ -n "$U" ] || U=$(getent group wheel | cut -d: -f4 | cut -d, -f1)
+	UID_=$(id -u "$U" 2>/dev/null || echo 10000); GID_=$(id -g "$U" 2>/dev/null || echo 10000)
+	H=$(getent passwd "$U" | cut -d: -f6)
+	[ -n "$H" ] || H=$(awk -F: '$3 == 10000 {print $6}' /etc/passwd); H=${H:-/home/cheip}
+	# the whole microSD home first (what Windows shows as the phone), then
+	# the usual folders; inotify stays off (0.4.86 froze with it on)
+	STORES="storage \"$H\" \"microSD\" \"rw\"
+"
+	for d in Documents Downloads Pictures Music Movies; do
+		[ -d "$H/$d" ] || { mkdir -p "$H/$d" && chown "$UID_:$GID_" "$H/$d"; }
+		STORES="${STORES}storage \"$H/$d\" \"$d\" \"rw\"
+"
+	done
+	BAT=$(ls -d /sys/class/power_supply/*/capacity 2>/dev/null | head -n 1)
+	BATL=""; [ -n "$BAT" ] && BATL="battery_capacity \"$BAT\""
+	cat > /etc/umtprd/umtprd.conf <<CONF
+loop_on_disconnect 1
+default_uid ${UID_}
+default_gid ${GID_}
+umask 022
+${STORES}manufacturer "Cheip Studio"
+product "EXILE OS"
+serial "cheip-735"
+firmware_version "EXILE OS"
+interface "MTP"
+${BATL}
+no_inotify 0x1
+sync_when_close 0x1
+usb_max_rd_buffer_size 0x4000
+usb_max_wr_buffer_size 0x4000
+read_buffer_cache_size 0x8000
+usb_vendor_id 0x1d6b
+usb_product_id 0x0104
+usb_class 0x6
+usb_subclass 0x1
+usb_protocol 0x1
+usb_dev_version 0x3008
+usb_functionfs_mode 0x1
+usb_dev_path "/dev/ffs-mtp/ep0"
+usb_epin_path "/dev/ffs-mtp/ep1"
+usb_epout_path "/dev/ffs-mtp/ep2"
+usb_epint_path "/dev/ffs-mtp/ep3"
+usb_max_packet_size 0x200
+CONF
+	pkill -x umtprd 2>/dev/null
+	nice -n 10 umtprd >/var/log/cheip-mtp.txt 2>&1 &
+	i=0; while [ ! -e /dev/ffs-mtp/ep1 ] && [ $i -lt 10 ]; do sleep 0.5; i=$((i+1)); done
+	if [ -e /dev/ffs-mtp/ep1 ]; then
+		ln -s "$G/cheip/functions/ffs.mtp" "$G/cheip/configs/c.1/" && echo "mtp: on ($H)"
+		echo "Serial + network + files" > "$G/cheip/configs/c.1/strings/0x409/configuration"
+		return 0
+	fi
+	echo "mtp: umtprd not ready, left out"; pkill -x umtprd 2>/dev/null
+	return 1
+}
+
+mtp_stop() {
+	rm -f "$G/cheip/configs/c.1/ffs.mtp"
+	pkill -x umtprd 2>/dev/null
+	echo "Serial + network" > "$G/cheip/configs/c.1/strings/0x409/configuration" 2>/dev/null
+}
+
+# "cheip-usb files": File transfer switched in Settings. The gadget is
+# unbound, MTP added or taken away, and bound again (the PC sees the phone
+# leave and come back); the serial port and the network stay
+if [ "${1:-}" = files ]; then
+	# its own log: the boot log is rewritten at every start
+	exec >>/var/log/cheip-usb-files.txt 2>&1
+	echo "== $(date) files $( [ -e /var/lib/cheip/mtp ] && echo on || echo off )"
+	G=/sys/kernel/config/usb_gadget
+	[ -d "$G/cheip" ] || { echo "files: no gadget"; exit 1; }
+	UDC=$(cat "$G/cheip/UDC" 2>/dev/null); [ -n "$UDC" ] || UDC=$(ls /sys/class/udc | head -n 1)
+	echo "" > "$G/cheip/UDC" 2>/dev/null
+	mtp_stop
+	[ -e /var/lib/cheip/mtp ] && mtp_start
+	echo "$UDC" > "$G/cheip/UDC" || { echo "files: bind failed with MTP, without it"; mtp_stop; echo "$UDC" > "$G/cheip/UDC"; exit 1; }
+	echo "files: $( [ -e "$G/cheip/configs/c.1/ffs.mtp" ] && echo on || echo off )"
+	# the rebind takes the network card down: its address back on, so the
+	# PC keeps reaching the phone over the cable (SSH, logs) with files on
+	IF=$(cat "$G/cheip/functions/ncm.cheip/ifname" 2>/dev/null)
+	if [ -n "$IF" ]; then
+		ip addr add 172.16.42.1/24 dev "$IF" 2>/dev/null
+		ip link set "$IF" up 2>/dev/null
+		pgrep -f cheip-udhcpd.conf >/dev/null || udhcpd -f /run/cheip-udhcpd.conf >/dev/null 2>&1 &
+	fi
+	# asked for file transfer but MTP did not come up: say so (the switch
+	# in Settings goes back off instead of lying)
+	if [ -e /var/lib/cheip/mtp ] && [ ! -e "$G/cheip/configs/c.1/ffs.mtp" ]; then
+		rm -f /var/lib/cheip/mtp
+		exit 1
+	fi
+	exit 0
+fi
+exec >"$LOG" 2>&1
+modprobe libcomposite; modprobe usb_f_acm; modprobe usb_f_ncm; modprobe usb_f_fs 2>/dev/null
+mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+G=/sys/kernel/config/usb_gadget
+
+# Wait for the USB controller (it needs the charger driver for cable detection)
+i=0
+while [ -z "$(ls /sys/class/udc 2>/dev/null)" ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+UDC=$(ls /sys/class/udc | head -n 1)
+echo "udc: ${UDC:-none} after ${i}s"
+[ -n "$UDC" ] || exit 0
+
+# Free the controller from the gadget left by the initramfs
+for g in "$G"/*; do
+	[ -f "$g/UDC" ] && [ "$(basename "$g")" != cheip ] && echo "" > "$g/UDC" 2>/dev/null
+done
+
+if [ ! -d "$G/cheip" ]; then
+	mkdir -p "$G/cheip" && cd "$G/cheip" || exit 1
+	echo 0x1d6b > idVendor
+	echo 0x0104 > idProduct
+	echo 0x0200 > bcdUSB
+	# Composite with interface association (Windows binds each function)
+	echo 0xEF > bDeviceClass; echo 0x02 > bDeviceSubClass; echo 0x01 > bDeviceProtocol
+	mkdir -p strings/0x409
+	echo "cheip-735" > strings/0x409/serialnumber
+	echo "Cheip Studio" > strings/0x409/manufacturer
+	echo "EXILE OS" > strings/0x409/product
+	mkdir -p configs/c.1/strings/0x409
+	echo "Serial + network" > configs/c.1/strings/0x409/configuration
+	echo 500 > configs/c.1/MaxPower
+	mkdir -p functions/acm.GS0 functions/ncm.cheip
+	# the same network card at every boot: with new random MAC addresses
+	# the PC saw a new card each time, and each one took a DHCP lease
+	M=/var/lib/cheip/usb-mac
+	grep -qE '^([0-9a-f]{2}:){4}[0-9a-f]{2}$' "$M" 2>/dev/null ||
+		{ mkdir -p /var/lib/cheip; od -An -N5 -tx1 /dev/urandom | awk '{print $1":"$2":"$3":"$4":"$5}' > "$M"; }
+	echo "02:$(cat "$M")" > functions/ncm.cheip/dev_addr
+	echo "06:$(cat "$M")" > functions/ncm.cheip/host_addr
+	ln -s functions/acm.GS0 configs/c.1/
+	ln -s functions/ncm.cheip configs/c.1/
+fi
+[ -e /var/lib/cheip/mtp ] && mtp_start
+echo "$UDC" > "$G/cheip/UDC" || {
+	# never lose the serial port and the network because of MTP
+	echo "bind failed with MTP: without it"
+	rm -f "$G/cheip/configs/c.1/ffs.mtp"; pkill -x umtprd 2>/dev/null
+	echo "$UDC" > "$G/cheip/UDC"
+}
+st() { cat "/sys/class/udc/$UDC/state" 2>/dev/null; }
+echo "state after bind: $(st)"
+
+# The PC must reset the bus within seconds of the pull-up: "powered" means it never
+# did. Try the known recoveries one by one and log which state each one reaches.
+waitcfg() { i=0; while [ $i -lt "$1" ]; do case "$(st)" in configured|addressed|default) return 0;; esac; sleep 1; i=$((i+1)); done; return 1; }
+if ! waitcfg 15; then
+	echo "no host after 15 s ($(st)): soft disconnect/connect"
+	echo disconnect > "/sys/class/udc/$UDC/soft_connect" 2>&1; sleep 2
+	echo connect > "/sys/class/udc/$UDC/soft_connect" 2>&1
+	if ! waitcfg 10; then
+		echo "still $(st): rebind the gadget"
+		echo "" > "$G/cheip/UDC"; sleep 2; echo "$UDC" > "$G/cheip/UDC"
+		waitcfg 10 || echo "still $(st) after rebind"
+	fi
+fi
+echo "state: $(st)"
+dmesg | grep -iE "ci_hdrc|msm_hsusb|usb-hs-phy|ulpi|gadget|udc|extcon|smbb" | tail -n 15
+
+IF=$(cat "$G/cheip/functions/ncm.cheip/ifname")
+ip addr add 172.16.42.1/24 dev "$IF" 2>/dev/null
+ip link set "$IF" up
+# leases in RAM: the clock starts again in 1970 at each boot, so leases
+# kept on disk never ran out and filled the pool after a few boots
+cat > /run/cheip-udhcpd.conf <<CONF
+start 172.16.42.2
+end 172.16.42.20
+interface $IF
+option subnet 255.255.255.0
+lease_file /run/cheip-udhcpd.leases
+CONF
+udhcpd -f /run/cheip-udhcpd.conf &
+
+# What the phone is doing, on the serial port: only when debugging
+# (/var/lib/cheip/debug). It ran every 15 s for good and kept the phone awake
+[ -e /var/lib/cheip/debug ] || { wait; exit 0; }
+while true; do
+	{
+		echo "===== EXILE OS $(cat /etc/cheip-version 2>/dev/null) $(date) ====="
+		echo "cpus online: $(cat /sys/devices/system/cpu/online)"
+		for f in /var/log/cheip-*.txt; do echo "--- $f"; tail -n 30 "$f"; done
+		echo "--- dmesg"
+		dmesg | tail -n 120
+	} > /dev/ttyGS0 2>/dev/null
+	sleep 15
+done

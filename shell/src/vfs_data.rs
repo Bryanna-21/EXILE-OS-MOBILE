@@ -1,0 +1,28 @@
+// Generato da tools/gen_web_demo.py: file finti della demo web
+use crate::vfs::VEntry;
+
+pub static FILES: &[VEntry] = &[
+    VEntry { path: "/home/cheip/Documents/EXILE OS install guide.pdf", size: 1260, age: 600, data: None, thumb: None, info: "", title: "", artist: "", secs: 0, pages: &[include_bytes!("../web/demo/a001_page1.png"), include_bytes!("../web/demo/a002_page2.png")] },
+    VEntry { path: "/home/cheip/Documents/Client brief.docx", size: 279, age: 2400, data: Some(include_bytes!("../web/demo/a003_doc.docx")), thumb: None, info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Documents/groceries.txt", size: 20, age: 4200, data: Some(include_bytes!("../web/demo/a004_doc.txt")), thumb: None, info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Downloads/Speed Launcher.apk", size: 1045, age: 6000, data: Some(include_bytes!("../web/demo/a005_app.apk")), thumb: None, info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Downloads/firmware.zip", size: 3400000, age: 7800, data: None, thumb: None, info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Downloads/lk2nd-notes.pdf", size: 798, age: 9600, data: None, thumb: None, info: "", title: "", artist: "", secs: 0, pages: &[include_bytes!("../web/demo/a006_page1.png")] },
+    VEntry { path: "/home/cheip/Movies/Bars.mp4", size: 1921036, age: 11400, data: Some(include_bytes!("../web/demo/a008_vframe.png")), thumb: Some(include_bytes!("../web/demo/a007_vthumb.png")), info: "1:15", title: "", artist: "", secs: 75, pages: &[] },
+    VEntry { path: "/home/cheip/Movies/Life.mp4", size: 19199287, age: 13200, data: Some(include_bytes!("../web/demo/a010_vframe.png")), thumb: Some(include_bytes!("../web/demo/a009_vthumb.png")), info: "0:12", title: "", artist: "", secs: 12, pages: &[] },
+    VEntry { path: "/home/cheip/Movies/Pattern.mp4", size: 20423322, age: 15000, data: Some(include_bytes!("../web/demo/a012_vframe.png")), thumb: Some(include_bytes!("../web/demo/a011_vthumb.png")), info: "3:23", title: "", artist: "", secs: 203, pages: &[] },
+    VEntry { path: "/home/cheip/Movies/Sunset test.mp4", size: 422074, age: 16800, data: Some(include_bytes!("../web/demo/a014_vframe.png")), thumb: Some(include_bytes!("../web/demo/a013_vthumb.png")), info: "0:04", title: "", artist: "", secs: 4, pages: &[] },
+    VEntry { path: "/home/cheip/Music/01 Night Drive.flac", size: 36667, age: 18600, data: None, thumb: Some(include_bytes!("../web/demo/a015_cover.png")), info: "Second Dream · 3:34", title: "Night Drive", artist: "Second Dream", secs: 214, pages: &[] },
+    VEntry { path: "/home/cheip/Music/02 Lake Maggiore.flac", size: 33561, age: 20400, data: None, thumb: Some(include_bytes!("../web/demo/a016_cover.png")), info: "Second Dream · 3:07", title: "Lake Maggiore", artist: "Second Dream", secs: 187, pages: &[] },
+    VEntry { path: "/home/cheip/Music/03 Overtake.flac", size: 26916, age: 22200, data: None, thumb: None, info: "Cheip · 2:43", title: "Overtake", artist: "Cheip", secs: 163, pages: &[] },
+    VEntry { path: "/home/cheip/Music/04 Garage Loop.flac", size: 36142, age: 24000, data: None, thumb: None, info: "Cheip · 4:01", title: "Garage Loop", artist: "Cheip", secs: 241, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261120_00.jpg", size: 38936, age: 25800, data: Some(include_bytes!("../web/demo/a017_full.jpg")), thumb: Some(include_bytes!("../web/demo/a018_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261120_05.jpg", size: 13596, age: 27600, data: Some(include_bytes!("../web/demo/a019_full.jpg")), thumb: Some(include_bytes!("../web/demo/a020_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261121_01.jpg", size: 34024, age: 29400, data: Some(include_bytes!("../web/demo/a021_full.jpg")), thumb: Some(include_bytes!("../web/demo/a022_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261121_06.jpg", size: 24148, age: 31200, data: Some(include_bytes!("../web/demo/a023_full.jpg")), thumb: Some(include_bytes!("../web/demo/a024_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261122_02.jpg", size: 29456, age: 33000, data: Some(include_bytes!("../web/demo/a025_full.jpg")), thumb: Some(include_bytes!("../web/demo/a026_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261122_07.jpg", size: 21282, age: 34800, data: Some(include_bytes!("../web/demo/a027_full.jpg")), thumb: Some(include_bytes!("../web/demo/a028_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261123_03.jpg", size: 24839, age: 36600, data: Some(include_bytes!("../web/demo/a029_full.jpg")), thumb: Some(include_bytes!("../web/demo/a030_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261123_08.jpg", size: 19152, age: 38400, data: Some(include_bytes!("../web/demo/a031_full.jpg")), thumb: Some(include_bytes!("../web/demo/a032_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+    VEntry { path: "/home/cheip/Pictures/IMG_20261124_04.jpg", size: 23732, age: 40200, data: Some(include_bytes!("../web/demo/a033_full.jpg")), thumb: Some(include_bytes!("../web/demo/a034_thumb.png")), info: "", title: "", artist: "", secs: 0, pages: &[] },
+];

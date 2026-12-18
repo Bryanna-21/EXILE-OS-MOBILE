@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=EXILE OS
+Description=EXILE OS boot logo
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/cheip
+ScriptFile=/usr/share/plymouth/themes/cheip/cheip.script

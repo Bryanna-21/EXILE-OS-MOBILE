@@ -1,0 +1,22 @@
+name: Something doesn't work
+description: A problem on a phone running EXILE OS
+labels: [bug]
+body:
+  - type: input
+    id: device
+    attributes: {label: Device, placeholder: "Lumia 735, Galaxy S4, OnePlus 6T..."}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version, description: "Settings, About phone", placeholder: "0.6.34"}
+    validations: {required: true}
+  - type: dropdown
+    id: channel
+    attributes: {label: Update channel, options: [Stable, Test]}
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: What you did, what you expected, what you saw}
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes: {label: Report, description: "With the phone on USB, save http://172.16.42.1/log.txt and attach it", render: text}

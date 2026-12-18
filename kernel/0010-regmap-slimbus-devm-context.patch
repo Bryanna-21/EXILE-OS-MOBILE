@@ -1,0 +1,22 @@
+From: Cheip Studio <cheipstudio@gmail.com>
+Subject: [PATCH] regmap: slimbus: devm init passes the device, not a stack address
+
+__devm_regmap_init_slimbus() gave &slimbus (the address of its own
+argument, on the stack) to regmap as the bus context. The first write then
+read a slim_device out of a dead stack frame: sdev->ctrl was garbage and
+slim_do_transfer() oopsed in pm_runtime_get_sync() (alignment fault,
+ctrl->dev 0x91ca91ca). This is the WCD9306 bring-up crash on the Lumia 735.
+The non-devm variant already passes &slimbus->dev.
+
+diff --git a/drivers/base/regmap/regmap-slimbus.c b/drivers/base/regmap/regmap-slimbus.c
+--- a/drivers/base/regmap/regmap-slimbus.c
++++ b/drivers/base/regmap/regmap-slimbus.c
+@@ -63,7 +63,7 @@
+ 	if (IS_ERR(bus))
+ 		return ERR_CAST(bus);
+ 
+-	return __devm_regmap_init(&slimbus->dev, bus, &slimbus, config,
++	return __devm_regmap_init(&slimbus->dev, bus, &slimbus->dev, config,
+ 				  lock_key, lock_name);
+ }
+ EXPORT_SYMBOL_GPL(__devm_regmap_init_slimbus);

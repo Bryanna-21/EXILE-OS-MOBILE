@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1412">
+<title>EXILE OS · Live demo</title>
+<meta name="description" content="The real EXILE OS interface in your browser: the same code that runs on the phones, compiled to WebAssembly.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="EXILE OS · Try it in your browser">
+<meta property="og:description" content="The real EXILE OS interface, the same code that runs on the phones, compiled to WebAssembly.">
+<meta property="og:image" content="https://cheipstudio-cmyk.github.io/cheip-os/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://cheipstudio-cmyk.github.io/cheip-os/og.jpg">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<script src="../i18n.js"></script>
+<style>
+  :root { --font: "Google Sans Flex", "Google Sans", system-ui, sans-serif; --accent: #9ff2e2; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  body {
+    background: radial-gradient(90% 70% at 30% 20%, #17332d 0%, #0b1412 62%) fixed, #0b1412;
+    color: #c3ceca; font: 15px/1.5 var(--font);
+    touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none;
+    display: flex; align-items: center; justify-content: center; gap: clamp(28px, 5vw, 72px);
+  }
+  /* The site's i18n adds its buttons after a header nav: there is none here */
+  .site-tools { display: none; }
+
+  /* Lumia 735, drawn in CSS. The screen is 9:16 like the real 720x1280 panel */
+  :root {
+    --sh: min(calc(100svh - 150px), 720px);
+    --sw: calc(var(--sh) * 9 / 16);
+  }
+  .phone {
+    position: relative; flex: none;
+    width: calc(var(--sw) * 1.1); height: calc(var(--sh) * 1.2);
+    border-radius: calc(var(--sw) * .13) / calc(var(--sh) * .07);
+    background: linear-gradient(160deg, #4d5359, #2b2f34 45%, #3b4046);
+    box-shadow: 0 50px 100px #000b, 0 10px 30px #0008, inset 0 0 0 1.5px #ffffff22, inset -6px -8px 18px #0006;
+    padding: calc(var(--sw) * .025);
+  }
+  .glass { position: relative; width: 100%; height: 100%; border-radius: calc(var(--sw) * .11) / calc(var(--sh) * .06); background: linear-gradient(160deg, #191b1d, #050607 60%); }
+  .glass::before { /* earpiece */
+    content: ""; position: absolute; left: 50%; top: calc(var(--sh) * .045); transform: translateX(-50%);
+    width: 22%; height: calc(var(--sh) * .008); border-radius: 9px; background: #25282b;
+  }
+  .glass::after { /* front camera */
+    content: ""; position: absolute; left: 70%; top: calc(var(--sh) * .04);
+    width: calc(var(--sh) * .016); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #3a4a5a, #0a0c0e 70%);
+  }
+  .screen {
+    position: absolute; left: calc(var(--sw) * .025); top: calc(var(--sh) * .1);
+    width: var(--sw); height: var(--sh); overflow: hidden; border-radius: 3px; background: #000;
+  }
+  /* The shell always sees the phone's 360x640 points; the canvas is scaled to the screen */
+  #canvas { position: absolute; left: 0; top: 0; width: 360px !important; height: 640px !important; transform-origin: 0 0; transform: scale(var(--k, 1)); display: block; outline: none; touch-action: none; }
+  #boot {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: #000; color: #9a9a9a; transition: opacity .4s ease; pointer-events: none; text-align: center; padding: 20px;
+  }
+  #boot b { color: #fff; font-size: 26px; letter-spacing: -0.5px; }
+  #bar { width: 120px; height: 3px; border-radius: 2px; background: #1a1a1a; overflow: hidden; }
+  #bar i { display: block; width: 40%; height: 100%; background: var(--accent); animation: run 1.1s infinite ease-in-out; }
+  #boot.err #bar { display: none; }
+  #boot.err { pointer-events: auto; }
+  @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+  /* Side panel on desktop */
+  .side { max-width: 360px; display: flex; flex-direction: column; gap: 18px; }
+  .side .k { display: inline-flex; align-self: flex-start; gap: 8px; align-items: center; padding: 5px 12px; border-radius: 16px; background: #9ff2e21f; color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .3px; }
+  .side h1 { margin: 0; color: #eef3f1; font-size: 34px; line-height: 1.08; letter-spacing: -.8px; font-weight: 700; }
+  .side p { margin: 0; color: #9fb0ab; }
+  .gest { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .gest li { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: center; color: #d8e1de; font-size: 14.5px; }
+  .gest svg { width: 34px; height: 34px; padding: 7px; border-radius: 12px; background: #ffffff10; fill: var(--accent); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .acts a, .acts button {
+    border: 0; cursor: pointer; text-decoration: none; font: 600 14px var(--font); display: inline-flex; align-items: center; gap: 6px;
+    height: 42px; padding: 0 18px; border-radius: 21px; background: #ffffff14; color: #dde4e1; transition: border-radius .3s, background .2s;
+  }
+  .acts a:hover, .acts button:hover { border-radius: 12px; background: #ffffff22; }
+  .acts .solid { background: var(--accent); color: #00201c; }
+  .acts .solid:hover { background: #b6f7ea; }
+  .note { font-size: 12.5px; color: #7f8f8a; }
+
+  /* Mobile top bar and hint, hidden on desktop */
+  .top, .hint { display: none; }
+
+  /* Phones and narrow windows: the screen fills the page, no drawn phone */
+  @media (max-width: 760px), (max-height: 520px) {
+    body { flex-direction: column; justify-content: flex-start; gap: 0; background: #000; }
+    .side { display: none; }
+    .top {
+      display: flex; align-items: center; gap: 8px; width: 100%; flex: none;
+      height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0; background: #0b1412;
+    }
+    .top a, .top button { border: 0; background: none; color: #dde4e1; font: 600 14px var(--font); text-decoration: none; height: 40px; padding: 0 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .top a:active, .top button:active { background: #ffffff18; }
+    .top .t { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #eef3f1; font-weight: 700; font-size: 15px; padding-left: 2px; }
+    .top button { white-space: nowrap; flex: none; padding: 0 10px; font-size: 13.5px; background: #ffffff12; }
+    .top a { flex: none; padding: 0 8px; }
+    .top svg { width: 20px; height: 20px; fill: currentColor; }
+    .phone { width: 100%; height: auto; flex: 1; min-height: 0; padding: 0; border-radius: 0; background: #000; box-shadow: none; }
+    .glass { border-radius: 0; background: #000; }
+    .glass::before, .glass::after { display: none; }
+    .screen { left: 0; top: 0; width: 100%; height: 100%; border-radius: 0; }
+    .hint {
+      display: flex; position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 5;
+      gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 20px; background: #0b1412ee; color: #dde4e1; font-size: 13.5px; line-height: 1.4;
+      box-shadow: 0 10px 30px #000a; transition: opacity .4s, transform .4s; backdrop-filter: blur(10px);
+    }
+    .hint.off { opacity: 0; transform: translateY(20px); pointer-events: none; }
+    .hint ul { margin: 0; padding: 0 0 0 16px; }
+    .hint button { margin-left: auto; flex: none; border: 0; background: #ffffff18; color: #fff; width: 32px; height: 32px; border-radius: 16px; font: 700 16px var(--font); cursor: pointer; }
+  }
+  /* Full screen: only the screen, edge to edge */
+  .screen:fullscreen { border-radius: 0; width: 100%; height: 100%; left: 0; top: 0; }
+  .screen:-webkit-full-screen { border-radius: 0; width: 100%; height: 100%; left: 0; top: 0; }
+</style>
+</head>
+<body>
+<div class="top">
+  <a href="../" aria-label="Back to the site"><svg viewBox="0 -960 960 960"><path d="m313-440 196 196q12 12 11.5 28T508-188q-12 11-28 11.5T452-188L188-452q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l264-264q11-11 27.5-11t28.5 11q12 12 12 28.5T508-715L313-520h447q17 0 28.5 11.5T800-480q0 17-11.5 28.5T760-440H313Z"/></svg></a>
+  <span class="t">Live demo</span>
+  <button type="button" id="help-m">Gestures</button>
+  <button type="button" class="fs-btn" hidden>Full screen</button>
+</div>
+<div class="phone"><div class="glass">
+  <div class="screen" id="screen">
+    <canvas id="canvas"></canvas>
+    <div id="boot"><b>EXILE OS</b><div id="bar"><i></i></div><span id="msg">Loading</span></div>
+  </div>
+</div></div>
+<div class="side">
+  <span class="k">EXILE OS 0.6.16 · live demo</span>
+  <h1>The real interface, in your browser.</h1>
+  <p>The same code that runs on the phones, compiled to WebAssembly, with sample contacts, notes and messages. Drag with the mouse like a finger.</p>
+  <ul class="gest">
+    <li><svg viewBox="0 -960 960 960"><path d="M400-240 160-480l240-240 56 58-142 142h486v80H314l142 142-56 58Z"/></svg><span>Swipe left on the home for all apps</span></li>
+    <li><svg viewBox="0 -960 960 960"><path d="M440-800v487L216-537l-56 57 320 320 320-320-56-57-224 224v-487h-80Z"/></svg><span>Pull down from the top for quick settings</span></li>
+    <li><svg viewBox="0 -960 960 960"><path d="M440-160v-487L216-423l-56-57 320-320 320 320-56 57-224-224v487h-80Z"/></svg><span>Swipe up from the bottom edge to go home, hold for recent apps</span></li>
+    <li><svg viewBox="0 -960 960 960"><path d="M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm40-416v-184h-80v216l176 176 56-56-152-152Z"/></svg><span>Hold the big clock to customize it</span></li>
+  </ul>
+  <div class="acts">
+    <a href="../" class="solid">Back to the site</a>
+    <button type="button" class="fs-btn" hidden>Full screen</button>
+    <button type="button" id="restart">Restart</button>
+  </div>
+  <p class="note">Sample data only. Nothing you type leaves this page or is saved: a reload starts fresh.</p>
+</div>
+<div class="hint" id="hint">
+  <ul>
+    <li>Swipe left on the home for all apps</li>
+    <li>Pull down from the top for quick settings</li>
+    <li>Swipe up from the bottom edge to go home</li>
+  </ul>
+  <button type="button" id="hint-x" aria-label="Close">×</button>
+</div>
+<script type="module">
+  // BUILD is replaced with the commit by the site workflow: a new demo is
+  // never served from an old cache
+  const BUILD = "__BUILD__";
+  const VERSION = "0.6.16";
+  // The demo keeps nothing in the browser. Older pages may have left keys:
+  // a new version clears them, so nobody sees an old layout
+  try {
+    if (localStorage.getItem("cheip-demo-v") !== VERSION + "/" + BUILD) {
+      Object.keys(localStorage).filter((k) => k.startsWith("cheip-demo")).forEach((k) => localStorage.removeItem(k));
+      localStorage.setItem("cheip-demo-v", VERSION + "/" + BUILD);
+    }
+  } catch (e) {}
+  const q = BUILD.startsWith("__") ? "" : "?v=" + BUILD;
+  const boot = document.getElementById("boot");
+  const hide = () => { boot.style.opacity = "0"; setTimeout(() => boot.remove(), 450); };
+  const scr = document.getElementById("screen");
+  // Scale the 360x640 canvas to the screen (or the whole display in full screen)
+  const fit = () => {
+    const r = scr.getBoundingClientRect();
+    const k = Math.min(r.width / 360, r.height / 640);
+    scr.style.setProperty("--k", k);
+    const c = document.getElementById("canvas");
+    c.style.left = ((r.width - 360 * k) / 2) + "px";
+    c.style.top = ((r.height - 640 * k) / 2) + "px";
+  };
+  fit();
+  addEventListener("resize", fit);
+  document.addEventListener("fullscreenchange", () => setTimeout(fit, 50));
+  document.addEventListener("webkitfullscreenchange", () => setTimeout(fit, 50));
+  // Full screen on request only (not on iPhone, where Safari has no element full screen)
+  const req = scr.requestFullscreen || scr.webkitRequestFullscreen;
+  if (req) document.querySelectorAll(".fs-btn").forEach((b) => {
+    b.hidden = false;
+    b.onclick = () => { try { const p = req.call(scr); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+  });
+  document.getElementById("restart").onclick = () => location.reload();
+  // Hint on phones: goes away by itself, comes back from Gestures
+  const hint = document.getElementById("hint");
+  let ht = setTimeout(() => hint.classList.add("off"), 9000);
+  document.getElementById("hint-x").onclick = () => { clearTimeout(ht); hint.classList.add("off"); };
+  document.getElementById("help-m").onclick = () => { clearTimeout(ht); hint.classList.toggle("off"); };
+  // No right-click menu and no double-tap zoom
+  addEventListener("contextmenu", (e) => e.preventDefault());
+  addEventListener("gesturestart", (e) => e.preventDefault());
+  document.addEventListener("touchmove", (e) => { if (e.target.id === "canvas") e.preventDefault(); }, { passive: false });
+  const fail = (e) => {
+    boot.classList.add("err");
+    document.getElementById("msg").textContent = "The demo could not start in this browser. Try a recent Chrome, Edge, Firefox or Safari.";
+    console.error(e);
+  };
+  if (typeof WebAssembly !== "object") fail("no WebAssembly");
+  else {
+    const t = setTimeout(hide, 20000);
+    import("./pkg/cheip_shell.js" + q).then((m) => m.default({ module_or_path: "./pkg/cheip_shell_bg.wasm" + q })).then(() => { clearTimeout(t); hide(); }).catch((e) => {
+      // winit uses an exception to start its event loop: not a real error
+      if (String(e).includes("Using exceptions for control flow")) { clearTimeout(t); hide(); return; }
+      clearTimeout(t); fail(e);
+    });
+  }
+</script>
+</body>
+</html>

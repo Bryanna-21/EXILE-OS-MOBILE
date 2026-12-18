@@ -1,0 +1,148 @@
+name: Sito installer
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "shell/**", "web-demo/**", "devices/**", "tools/site_build.py", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+  # once a day: ports whose pull request was closed leave the list
+  schedule:
+    - cron: "23 4 * * *"
+  # A new release puts its image chunks on the site
+  workflow_run:
+    workflows: ["Release EXILE OS"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      # Cheip Store: curated Android apps from F-Droid (32-bit ARM builds) and the phones
+      - name: Store catalog
+        continue-on-error: true
+        run: mkdir -p site/store && (python3 -c 'import PIL' 2>/dev/null || pip install --quiet pillow) && python3 scripts/store-catalog.py site/store/catalog.json
+      - name: Demo web (WebAssembly)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          cd shell
+          cargo build --lib --release --target wasm32-unknown-unknown --no-default-features --features web
+          wasm-bindgen --target web --no-typescript --out-dir ../site/demo/pkg target/wasm32-unknown-unknown/release/cheip_shell.wasm
+          cp ../web-demo/index.html ../site/demo/index.html
+          # the commit in the file names the page asks for: no old demo from the cache
+          sed -i "s/__BUILD__/${GITHUB_SHA::12}/" ../site/demo/index.html
+      # The release runs keep a copy of their files as an artifact ("dist"): the
+      # newest RUN wins, not the one that finished last (0.6.8 finished after
+      # 0.6.9 and put the older version back on the OTA)
+      - name: EXILE OS image for the web installer (latest release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Newest release run that still has its "dist" artifact
+          if [ ! -f /tmp/dist/dist-cheip-os-web.tar ]; then
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=dist&per_page=20" \
+              -q '[.artifacts[] | select(.expired == false)] | sort_by(.workflow_run.id) | reverse | .[0].workflow_run.id')
+            if [ -n "$RUN" ] && [ "$RUN" != "null" ]; then
+              gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n dist -D /tmp/dist || true
+            fi
+          fi
+          # OTA repository (apk index + packages, signed in the release run)
+          if [ -f /tmp/dist/dist-cheip-os-ota.tar ]; then
+            mkdir -p site/ota/stable && tar -C site/ota/stable -xf /tmp/dist/dist-cheip-os-ota.tar
+            # apk fetches a noarch package from <repo>/noarch/, not from the armv7
+            # folder its index is in (0.4.81: postmarketos-ui-cheip 404, update stuck at 0%)
+            mkdir -p site/ota/stable/noarch && cp site/ota/stable/armv7/postmarketos-ui-cheip-*.apk site/ota/stable/noarch/ 2>/dev/null || true
+            echo "OTA repository:"; ls -la site/ota/stable site/ota/stable/armv7 site/ota/stable/noarch
+          fi
+          if [ -f /tmp/dist/dist-cheip-os-web.tar ]; then
+            tar -C site -xf /tmp/dist/dist-cheip-os-web.tar --exclude=os/boot
+            echo "Image from the release run artifact"; du -sh site/os
+            exit 0
+          fi
+          # Newest release that actually has the web image (a failed build has none)
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" -q '[.[] | select(.assets | map(.name) | index("dist-cheip-os-web.tar"))][0].tag_name')
+          if [ -n "$TAG" ] && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "dist-cheip-os-web.tar" --dir /tmp/web; then
+            tar -C site -xf /tmp/web/dist-cheip-os-web.tar --exclude=os/boot
+            echo "Image from $TAG"; du -sh site/os
+          else
+            echo "::warning::No web image in any release yet"
+          fi
+      # Two update channels. "test": every new release (only Eugenio's phone
+      # follows it). "stable": the release named in STABLE, promoted after he
+      # tried it on his phone; the web installer image is the stable one too
+      - name: Update channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if [ -d site/ota/stable ]; then rm -rf site/ota/test; mv site/ota/stable site/ota/test; fi
+          STABLE=$(tr -d ' \n' < STABLE 2>/dev/null || true)
+          if [ -z "$STABLE" ]; then
+            [ -d site/ota/test ] && cp -r site/ota/test site/ota/stable
+            exit 0
+          fi
+          mkdir -p /tmp/stable site/ota/stable
+          TESTV=$(python3 -c "import json;print(json.load(open('site/ota/test/manifest.json'))['version'])" 2>/dev/null || true)
+          if [ "$TESTV" = "$STABLE" ]; then
+            # the newest build is the stable one: same files (image already in site/os)
+            cp -r site/ota/test/. site/ota/stable/
+            echo "stable = test = $STABLE"; exit 0
+          fi
+          # GitHub releases sometimes don't get their files (token refused):
+          # then the release run's artifact
+          if ! gh release download "v$STABLE" --repo "$GITHUB_REPOSITORY" --pattern "dist-cheip-os-ota.tar" --pattern "dist-cheip-os-web.tar" --dir /tmp/stable; then
+            for RUN in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=dist&per_page=30" -q '[.artifacts[]|select(.expired==false)]|sort_by(.created_at)|reverse|.[].workflow_run.id'); do
+              rm -rf /tmp/try && mkdir -p /tmp/try && gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n dist -D /tmp/try || continue
+              mkdir -p /tmp/try/ota && tar -C /tmp/try/ota -xf /tmp/try/dist-cheip-os-ota.tar ./manifest.json 2>/dev/null || tar -C /tmp/try/ota -xf /tmp/try/dist-cheip-os-ota.tar manifest.json 2>/dev/null || continue
+              V=$(python3 -c "import json;print(json.load(open('/tmp/try/ota/manifest.json'))['version'])")
+              if [ "$V" = "$STABLE" ]; then cp /tmp/try/dist-cheip-os-*.tar /tmp/stable/; break; fi
+            done
+          fi
+          test -f /tmp/stable/dist-cheip-os-ota.tar
+          tar -C site/ota/stable -xf /tmp/stable/dist-cheip-os-ota.tar
+          mkdir -p site/ota/stable/noarch && cp site/ota/stable/armv7/postmarketos-ui-cheip-*.apk site/ota/stable/noarch/ 2>/dev/null || true
+          # the image of the stable release, keeping site/os/boot: the Lumia
+          # boot files live in the repository there (a plain rm -rf took
+          # them away whenever stable and test differed: "emmc_appsboot.mbn
+          # is not on the site yet (404)", 10/12)
+          find site/os -mindepth 1 -maxdepth 1 ! -name boot -exec rm -rf {} +
+          tar -C site -xf /tmp/stable/dist-cheip-os-web.tar --exclude=os/boot
+          test -s site/os/boot/emmc_appsboot.mbn && test -s site/os/boot/BootShim.efi
+          echo "stable: $STABLE, test: $(grep -o '"version": *"[^"]*"' site/ota/test/manifest.json 2>/dev/null)"
+      - uses: actions/configure-pages@v5
+      # Ports in progress: device folders on main and open pull requests
+      # labelled "device" (read through the API, nothing of theirs is run)
+      - name: Site pages with the ports in progress
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/site_build.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      # The site carries the OS image chunks (large): right after the upload
+      # GitHub often does not list the artifact yet and deploy-pages fails
+      # with "No artifacts named github-pages". A short wait, then a second
+      # try if the first one fails
+      - run: sleep 60
+      - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 120
+      - if: steps.deploy.outcome == 'failure'
+        id: deploy2
+        uses: actions/deploy-pages@v4

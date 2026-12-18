@@ -1,0 +1,396 @@
+// EXILE OS (Lumia MSM8x26): GPU frames straight to the screen.
+//
+// The screen is driven by the display pipe the UEFI left running (MDP5
+// RGB_0, video mode panel); Linux only has simpledrm on top of it. The
+// Adreno 305B is a render-only device (renderD128) with a VRAM carveout and
+// no IOMMU, so a buffer's GPU address is its physical address. Each frame:
+// render with GLES into a linear gbm buffer, then write that address into
+// the pipe and flush, the same thing lk2nd does to move the boot splash. The
+// flush takes effect at the next vsync, so there is no tearing and no copy.
+
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::os::fd::{AsFd, AsRawFd};
+
+use gbm::AsRaw;
+use i_slint_core::platform::PlatformError;
+
+pub const WIDTH: u32 = 720;
+pub const HEIGHT: u32 = 1280;
+
+/// MDP5 registers on MSM8226 (lk2nd: platform/msm8226 iomap.h, mdp5.h)
+const MDP_BASE: u64 = 0xfd90_0000;
+const MDP_MAP_LEN: usize = 0x3000;
+const RGB0: usize = 0x1e00;
+const SRC0_ADDR: usize = RGB0 + 0x14;
+const SRC_YSTRIDE: usize = RGB0 + 0x24;
+const CTL0_FLUSH: usize = 0x600 + 0x18;
+const FLUSH_RGB0: u32 = 1 << 3;
+/// The UEFI framebuffer simpledrm draws into (cont-splash at 0x400000,
+/// 720 x 4 bytes a row): where the pipe must point when the GPU is not used
+pub const SIMPLEDRM_ADDR: u32 = 0x0040_0000;
+pub const SIMPLEDRM_STRIDE: u32 = 2880;
+
+/// Point the screen back at the simpledrm framebuffer, after a GPU session
+/// that ended without cleaning up (a crash)
+pub fn restore_simpledrm() -> Result<(), String> {
+    let mem = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags_sync()
+        .open("/dev/mem")
+        .map_err(|e| format!("/dev/mem: {e}"))?;
+    let mdp = memmap2::MmapOptions::new()
+        .offset(MDP_BASE)
+        .len(MDP_MAP_LEN)
+        .map_raw(&mem)
+        .map_err(|e| format!("map MDP registers: {e}"))?;
+    let w = |off: usize, v: u32| unsafe {
+        std::ptr::write_volatile(mdp.as_mut_ptr().add(off) as *mut u32, v)
+    };
+    let addr = unsafe { std::ptr::read_volatile(mdp.as_ptr().add(SRC0_ADDR) as *const u32) };
+    if addr != SIMPLEDRM_ADDR {
+        w(SRC_YSTRIDE, SIMPLEDRM_STRIDE);
+        w(SRC0_ADDR, SIMPLEDRM_ADDR);
+        w(CTL0_FLUSH, FLUSH_RGB0);
+        eprintln!("MDP: screen pointed back at simpledrm (was {addr:#x})");
+    }
+    Ok(())
+}
+
+#[repr(C)]
+struct MsmGemInfo {
+    handle: u32,
+    info: u32,
+    value: u64,
+    len: u32,
+    pad: u32,
+}
+const MSM_INFO_GET_IOVA: u32 = 0x01;
+// DRM_IOWR(DRM_COMMAND_BASE + DRM_MSM_GEM_INFO, struct drm_msm_gem_info)
+nix::ioctl_readwrite!(msm_gem_info, b'd', 0x43, MsmGemInfo);
+
+pub struct MdpDisplay {
+    gbm_surface: gbm::Surface<u64>,
+    gbm_device: gbm::Device<File>,
+    mdp: memmap2::MmapRaw,
+    /// What the UEFI / simpledrm screen used, put back when we stop
+    old_addr: u32,
+    old_stride: u32,
+    /// Buffers on screen or queued, with their frame number: one is given
+    /// back to the renderer only once a newer frame is on screen
+    held: RefCell<VecDeque<(u64, gbm::BufferObject<u64>)>>,
+    /// EGL fence of the frame just rendered (set by the GL side before present)
+    pub pending_sync: Cell<usize>,
+    /// eglClientWaitSyncKHR / eglDestroySyncKHR and the EGLDisplay, for the flip thread
+    pub egl_sync: Cell<Option<EglSyncFns>>,
+    seq: Cell<u64>,
+    shown: Arc<AtomicU64>,
+    tx: RefCell<Option<mpsc::Sender<FlipJob>>>,
+    thread: RefCell<Option<std::thread::JoinHandle<()>>>,
+}
+
+/// Raw EGL entry points (addresses) the flip thread uses to wait for the GPU
+#[derive(Clone, Copy)]
+pub struct EglSyncFns {
+    pub display: usize,
+    pub client_wait: usize,
+    pub destroy: usize,
+}
+
+struct FlipJob {
+    addr: u32,
+    stride: u32,
+    sync: usize,
+    seq: u64,
+    egl: Option<EglSyncFns>,
+}
+
+/// The flip thread: waits until the GPU has finished a frame (its fence),
+/// then points the display pipe at it. The render thread never blocks on the
+/// GPU, so CPU and GPU work in parallel, and no half-drawn frame is shown.
+/// When frames queue up, only the newest is shown.
+/// Last wait for a frame's GPU fence in the flip thread, in microseconds
+pub static GPU_WAIT_US: AtomicU64 = AtomicU64::new(0);
+
+fn flip_thread(mdp: usize, rx: mpsc::Receiver<FlipJob>, shown: Arc<AtomicU64>) {
+    type Wait = unsafe extern "C" fn(*const std::ffi::c_void, *const std::ffi::c_void, i32, u64) -> i32;
+    type Destroy = unsafe extern "C" fn(*const std::ffi::c_void, *const std::ffi::c_void) -> u32;
+    let w = |off: usize, v: u32| unsafe { std::ptr::write_volatile((mdp + off) as *mut u32, v) };
+    // Shortest time between two flips: one 60 Hz refresh plus a margin, so a
+    // vsync always falls between them. CHEIP_FLIP_US overrides it
+    let flip_us: u64 = std::env::var("CHEIP_FLIP_US").ok().and_then(|v| v.parse().ok()).unwrap_or(17_000);
+    let mut last_flush: Option<std::time::Instant> = None;
+    let mut prev_seq: u64 = 0;
+    let drop_sync = |j: &FlipJob| {
+        if let (Some(e), true) = (j.egl, j.sync != 0) {
+            let destroy: Destroy = unsafe { std::mem::transmute(e.destroy) };
+            unsafe { destroy(e.display as _, j.sync as _) };
+        }
+    };
+    while let Ok(mut job) = rx.recv() {
+        // Skip to the newest frame already queued
+        while let Ok(next) = rx.try_recv() {
+            drop_sync(&job);
+            job = next;
+        }
+        if let (Some(e), true) = (job.egl, job.sync != 0) {
+            let wait: Wait = unsafe { std::mem::transmute(e.client_wait) };
+            // EGL_SYNC_FLUSH_COMMANDS_BIT_KHR, at most 200 ms
+            let t = std::time::Instant::now();
+            unsafe { wait(e.display as _, job.sync as _, 0x0001, 200_000_000) };
+            // GPU still busy with this frame when it reached the flip thread
+            GPU_WAIT_US.store(t.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
+        drop_sync(&job);
+        // Pacing instead of a fixed sleep after every flip. The fixed 17.5 ms
+        // came on top of the GPU wait, one after the other: a frame every
+        // 40 ms (25 fps) whatever the GPU and the CPU did
+        if let Some(l) = last_flush {
+            let min = std::time::Duration::from_micros(flip_us);
+            let el = l.elapsed();
+            if el < min {
+                std::thread::sleep(min - el);
+            }
+        }
+        w(SRC_YSTRIDE, job.stride);
+        w(SRC0_ADDR, job.addr);
+        w(CTL0_FLUSH, FLUSH_RGB0);
+        last_flush = Some(std::time::Instant::now());
+        // The pipe takes a new address at the next vsync, so this buffer is
+        // not on screen yet and the previous one still is. The previous frame
+        // was flushed at least one refresh ago (pacing above): it is on screen
+        // now, and every buffer older than it is free. Never the one shown
+        // (garbage when apps opened quickly, 0.4.6x)
+        shown.store(prev_seq, Ordering::Release);
+        prev_seq = job.seq;
+    }
+}
+
+impl MdpDisplay {
+    pub fn new() -> Result<Self, PlatformError> {
+        let node = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/dri/renderD128")
+            .map_err(|e| format!("MDP display: no GPU render node: {e}"))?;
+        let gbm_device =
+            gbm::Device::new(node).map_err(|e| format!("MDP display: gbm device: {e}"))?;
+
+        // Linear: the display pipe reads plain rows of pixels
+        let gbm_surface = gbm_device
+            .create_surface_with_modifiers2::<u64>(
+                WIDTH,
+                HEIGHT,
+                gbm::Format::Xrgb8888,
+                std::iter::once(gbm::Modifier::Linear),
+                gbm::BufferObjectFlags::RENDERING,
+            )
+            .or_else(|_| {
+                gbm_device.create_surface::<u64>(
+                    WIDTH,
+                    HEIGHT,
+                    gbm::Format::Xrgb8888,
+                    gbm::BufferObjectFlags::RENDERING | gbm::BufferObjectFlags::LINEAR,
+                )
+            })
+            .map_err(|e| format!("MDP display: gbm surface: {e}"))?;
+
+        let mem = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags_sync()
+            .open("/dev/mem")
+            .map_err(|e| format!("MDP display: /dev/mem: {e}"))?;
+        let mdp = memmap2::MmapOptions::new()
+            .offset(MDP_BASE)
+            .len(MDP_MAP_LEN)
+            .map_raw(&mem)
+            .map_err(|e| format!("MDP display: map MDP registers: {e}"))?;
+
+        let mut d = MdpDisplay {
+            gbm_surface,
+            gbm_device,
+            mdp,
+            old_addr: 0,
+            old_stride: 0,
+            held: RefCell::new(VecDeque::new()),
+            pending_sync: Cell::new(0),
+            egl_sync: Cell::new(None),
+            seq: Cell::new(0),
+            shown: Arc::new(AtomicU64::new(0)),
+            tx: RefCell::new(None),
+            thread: RefCell::new(None),
+        };
+        // EXILE OS: frame rate choices (the panel runs at 60 Hz)
+        crate::display::default_panel_refresh_hz(60);
+        if d.read(SRC0_ADDR) == 0 {
+            return Err("MDP display: the RGB_0 pipe is not scanning out".into());
+        }
+        // Not what the pipe shows now: a crashed GPU session may have left
+        // it on one of its own buffers
+        d.old_addr = SIMPLEDRM_ADDR;
+        d.old_stride = SIMPLEDRM_STRIDE;
+        let (tx, rx) = mpsc::channel();
+        let base = d.mdp.as_mut_ptr() as usize;
+        let shown = d.shown.clone();
+        let t = std::thread::Builder::new()
+            .name("cheip-flip".into())
+            .spawn(move || flip_thread(base, rx, shown))
+            .map_err(|e| format!("MDP display: flip thread: {e}"))?;
+        *d.tx.borrow_mut() = Some(tx);
+        *d.thread.borrow_mut() = Some(t);
+        eprintln!(
+            "MDP display: GPU frames to RGB_0 (screen was at {:#x}, stride {})",
+            d.old_addr, d.old_stride
+        );
+        Ok(d)
+    }
+
+    fn read(&self, off: usize) -> u32 {
+        unsafe { std::ptr::read_volatile(self.mdp.as_ptr().add(off) as *const u32) }
+    }
+
+    fn write(&self, off: usize, v: u32) {
+        unsafe { std::ptr::write_volatile(self.mdp.as_mut_ptr().add(off) as *mut u32, v) }
+    }
+
+    fn flip(&self, addr: u32, stride: u32) {
+        self.write(SRC_YSTRIDE, stride);
+        self.write(SRC0_ADDR, addr);
+        self.write(CTL0_FLUSH, FLUSH_RGB0);
+    }
+
+    fn iova(&self, bo: &gbm::BufferObject<u64>) -> Result<u64, String> {
+        let mut req = MsmGemInfo {
+            handle: unsafe { bo.handle().u32_ },
+            info: MSM_INFO_GET_IOVA,
+            value: 0,
+            len: 0,
+            pad: 0,
+        };
+        unsafe { msm_gem_info(self.gbm_device.as_fd().as_raw_fd(), &mut req) }
+            .map_err(|e| format!("MSM_INFO_GET_IOVA: {e}"))?;
+        Ok(req.value)
+    }
+
+    pub fn config_template_builder(&self) -> glutin::config::ConfigTemplateBuilder {
+        glutin::config::ConfigTemplateBuilder::new().with_transparency(false).with_alpha_size(0)
+    }
+
+    pub fn filter_gl_config(&self, config: &glutin::config::Config) -> bool {
+        match &config {
+            glutin::config::Config::Egl(egl_config) => {
+                drm::buffer::DrmFourcc::try_from(egl_config.native_visual())
+                    == Ok(drm::buffer::DrmFourcc::Xrgb8888)
+            }
+            _ => false,
+        }
+    }
+}
+
+trait SyncOpen {
+    fn custom_flags_sync(&mut self) -> &mut Self;
+}
+impl SyncOpen for OpenOptions {
+    fn custom_flags_sync(&mut self) -> &mut Self {
+        use std::os::unix::fs::OpenOptionsExt;
+        self.custom_flags(nix::libc::O_SYNC)
+    }
+}
+
+impl super::Presenter for MdpDisplay {
+    fn present(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let mut bo = unsafe {
+            self.gbm_surface
+                .lock_front_buffer()
+                .map_err(|err| format!("Could not lock gbm front buffer: {err}"))?
+        };
+        let addr = match bo.userdata() {
+            Some(a) => *a,
+            None => {
+                let a = self.iova(&bo)?;
+                if a == 0 || a > u32::MAX as u64 {
+                    return Err(format!("unusable buffer address {a:#x}").into());
+                }
+                bo.set_userdata(a);
+                a
+            }
+        };
+        let seq = self.seq.get() + 1;
+        self.seq.set(seq);
+        let job = FlipJob {
+            addr: addr as u32,
+            stride: bo.stride(),
+            sync: self.pending_sync.replace(0),
+            seq,
+            egl: self.egl_sync.get(),
+        };
+        match self.tx.borrow().as_ref() {
+            Some(tx) => {
+                let _ = tx.send(job);
+            }
+            None => self.flip(job.addr, job.stride),
+        }
+        let mut held = self.held.borrow_mut();
+        held.push_back((seq, bo));
+        // Give a buffer back once a newer frame is on screen. Keep at most
+        // three: if the GPU is behind, wait for it here (a light back-pressure)
+        let mut spins = 0;
+        loop {
+            let shown = self.shown.load(Ordering::Acquire);
+            while held.len() > 1 && held.get(1).map(|(s, _)| *s <= shown).unwrap_or(false) {
+                held.pop_front();
+            }
+            if held.len() <= 3 || spins > 300 {
+                break;
+            }
+            spins += 1;
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for MdpDisplay {
+    fn drop(&mut self) {
+        // Stop the flip thread before the registers are unmapped
+        self.tx.borrow_mut().take();
+        if let Some(t) = self.thread.borrow_mut().take() {
+            let _ = t.join();
+        }
+        // Back to the simpledrm framebuffer
+        self.flip(self.old_addr, self.old_stride);
+    }
+}
+
+impl raw_window_handle::HasWindowHandle for MdpDisplay {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        Ok(unsafe {
+            let h = raw_window_handle::GbmWindowHandle::new(
+                std::ptr::NonNull::from(&*self.gbm_surface.as_raw()).cast(),
+            );
+            raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Gbm(h))
+        })
+    }
+}
+
+impl raw_window_handle::HasDisplayHandle for MdpDisplay {
+    fn display_handle(
+        &self,
+    ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(unsafe {
+            let h = raw_window_handle::GbmDisplayHandle::new(
+                std::ptr::NonNull::from(&*self.gbm_device.as_raw()).cast(),
+            );
+            raw_window_handle::DisplayHandle::borrow_raw(raw_window_handle::RawDisplayHandle::Gbm(
+                h,
+            ))
+        })
+    }
+}

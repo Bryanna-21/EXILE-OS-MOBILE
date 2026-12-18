@@ -1,0 +1,76 @@
+import { Theme } from "theme.slint";
+import { Calc } from "data.slint";
+import { StatusBar, AppGear } from "components.slint";
+
+// Tasto: pillola che diventa squadrata alla pressione
+component CKey inherits Rectangle {
+    in property <string> label;
+    in property <int> kind; // 0 numero, 1 operatore, 2 funzione, 3 uguale
+    border-radius: ta.pressed ? 20px : min(self.width, self.height) / 2;
+    background: root.kind == 3 ? Theme.primary
+        : root.kind == 1 ? Theme.secondary-container
+        : root.kind == 2 ? Theme.tertiary-container
+        : (ta.pressed ? Theme.container-highest : Theme.container-high);
+    animate border-radius { duration: 300ms; easing: spring(0.35); }
+    Text {
+        text: root.label;
+        color: root.kind == 3 ? Theme.on-primary
+            : root.kind == 1 ? Theme.on-secondary-container
+            : root.kind == 2 ? Theme.on-tertiary-container
+            : Theme.on-surface;
+        font-family: Theme.display; font-weight: 500;
+        font-size: min(root.kind == 0 ? 30px : 28px, root.height * 0.6);
+    }
+    ta := TouchArea { clicked => { Calc.key(root.label); } }
+}
+
+export component CalculatorApp inherits Rectangle {
+    background: Theme.surface;
+    property <length> gap: root.land ? 8px : 10px;
+    // landscape: the display on the left, the keys on the right
+    property <bool> land: root.width > root.height;
+    property <length> disp-w: root.land ? (root.width - 32px) * 0.42 : root.width - 32px;
+    property <length> keys-x: root.land ? 16px + root.disp-w + 16px : 16px;
+    property <length> keys-w: root.land ? root.width - root.keys-x - 16px : root.width - 32px;
+    // keys never bigger than a thumb wants on a tablet; the block centred
+    property <length> key-w: min(108px, (root.keys-w - 3 * root.gap) / 4);
+    property <length> key-h: min(84px, root.land ? (root.height - 44px - 16px - 4 * root.gap) / 5 : min(root.key-w * 0.86, (root.height - 230px) / 5));
+    property <length> keys-x0: root.keys-x + (root.keys-w - 4 * root.key-w - 3 * root.gap) / 2;
+    property <length> pad-top: root.land ? 44px + max(0px, (root.height - 60px - 5 * root.key-h - 4 * root.gap) / 2) : root.height - 5 * root.key-h - 4 * root.gap - 24px;
+
+    StatusBar { y: 0; width: parent.width; }
+
+    // Display: espressione grande, anteprima del risultato sotto
+    Rectangle {
+        x: 16px; y: 44px; width: root.disp-w; height: root.land ? root.height - 44px - 16px : root.pad-top - 60px;
+        border-radius: 28px; background: Theme.container;
+        AppGear { x: parent.width - 52px; y: 8px; app: "calculator"; }
+        Text {
+            x: 20px; y: parent.height - 112px; width: parent.width - 40px; height: 64px;
+            text: Calc.expr != "" ? Calc.expr : "0";
+            color: Theme.on-surface; font-family: Theme.display; font-weight: 400;
+            font-size: Calc.expr.character-count > 14 ? 30px : Calc.expr.character-count > 9 ? 40px : 56px;
+            horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+        }
+        Text {
+            x: 20px; y: parent.height - 48px; width: parent.width - 40px; height: 32px;
+            text: Calc.result;
+            color: Calc.result == "Error" ? Theme.error : Theme.on-surface-variant;
+            font-family: Theme.display; font-size: 26px;
+            horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+        }
+    }
+
+    for k[i] in [
+        {l: "AC", t: 2}, {l: "⌫", t: 2}, {l: "%", t: 2}, {l: "÷", t: 1},
+        {l: "7", t: 0}, {l: "8", t: 0}, {l: "9", t: 0}, {l: "×", t: 1},
+        {l: "4", t: 0}, {l: "5", t: 0}, {l: "6", t: 0}, {l: "−", t: 1},
+        {l: "1", t: 0}, {l: "2", t: 0}, {l: "3", t: 0}, {l: "+", t: 1},
+        {l: "±", t: 0}, {l: "0", t: 0}, {l: ".", t: 0}, {l: "=", t: 3}
+    ]: CKey {
+        x: root.keys-x0 + mod(i, 4) * (root.key-w + root.gap);
+        y: root.pad-top + floor(i / 4) * (root.key-h + root.gap);
+        width: root.key-w; height: root.key-h;
+        label: k.l; kind: k.t;
+    }
+}

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Kernel command line for the Lumia in an extlinux.conf (argument: its path).
+# Normal boot: the EXILE OS logo (Plymouth "splash") and no kernel text.
+# With /var/lib/cheip/verbose-boot (or VERBOSE=1): kernel and init messages
+# on the screen instead, to debug a boot. Prints a line when it changed it
+# msm.vram is dropped: cheip-gpu sizes the GPU carveout when it loads msm
+# (on the command line it won over the modprobe option, always 192 MB)
+E="$1"
+[ -f "$E" ] || exit 0
+if [ -e /var/lib/cheip/verbose-boot ] || [ "${VERBOSE:-0}" = 1 ]; then
+	want="console=tty0 loglevel=7 clk_ignore_unused pd_ignore_unused"
+else
+	want="quiet loglevel=3 splash plymouth.ignore-serial-consoles vt.global_cursor_default=0 clk_ignore_unused pd_ignore_unused"
+fi
+cur=$(sed -n 's/^[[:space:]]*append //p' "$E" | head -n 1)
+[ -n "$cur" ] || exit 0
+rest=""
+for a in $cur; do
+	case "$a" in
+	quiet|splash|loglevel=*|console=tty0|clk_ignore_unused|pd_ignore_unused|cma=128M|vt.global_cursor_default=*|plymouth.*|msm.vram=*) ;;
+	*) rest="$rest $a" ;;
+	esac
+done
+new="$want$rest"
+if [ "$cur" != "$new" ]; then
+	sed -i "s|^\([[:space:]]*\)append .*|\1append $new|" "$E"
+	echo "cheip-bootfix: kernel command line put back"
+fi

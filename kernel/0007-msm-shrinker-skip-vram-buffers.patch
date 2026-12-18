@@ -1,0 +1,26 @@
+diff --git a/drivers/gpu/drm/msm/msm_gem_shrinker.c b/drivers/gpu/drm/msm/msm_gem_shrinker.c
+index 07ca4dd..119876d 100644
+--- a/drivers/gpu/drm/msm/msm_gem_shrinker.c
++++ b/drivers/gpu/drm/msm/msm_gem_shrinker.c
+@@ -46,6 +46,11 @@ msm_gem_shrinker_count(struct shrinker *shrinker, struct shrink_control *sc)
+ static bool
+ purge(struct drm_gem_object *obj)
+ {
++	/* VRAM carveout buffers (msm.vram=, no IOMMU) have no shmem file:
++	 * msm_gem_purge() would truncate obj->filp and oops on NULL. */
++	if (!obj->filp)
++		return false;
++
+ 	if (!is_purgeable(to_msm_bo(obj)))
+ 		return false;
+ 
+@@ -60,6 +65,9 @@ purge(struct drm_gem_object *obj)
+ static bool
+ evict(struct drm_gem_object *obj)
+ {
++	if (!obj->filp)
++		return false;
++
+ 	if (is_unevictable(to_msm_bo(obj)))
+ 		return false;
+ 

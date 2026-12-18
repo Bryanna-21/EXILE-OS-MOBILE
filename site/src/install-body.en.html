@@ -1,0 +1,152 @@
+<section id="install">
+    <div class="wrap">
+      <h2>Install it from your browser.</h2>
+      <p class="lede">For the Lumia 735, with Windows Phone kept alongside. You need a Windows PC with Chrome or Edge, a USB cable and a microSD card. About 20 minutes the first time. After that, updates arrive on the phone by themselves.</p>
+      <div class="devices" id="devlist"></div>
+    <div class="installer">
+      <div class="phone-status" id="phone-status" data-kind="idle">
+      <div class="big-dot"></div>
+      <div class="ps-text"><div class="t" id="ps-title">Phone not detected</div><div class="h" id="ps-hint">This box always says what the phone is doing and what to do next.</div><div class="ps-bar" id="ps-bar"><i></i></div><div class="ps-pct" id="ps-pct"></div></div>
+    </div>
+
+    <div class="model" id="model">
+      <b>Which phone do you have?</b>
+      <div class="model-pick" id="model-pick">
+        <button data-m="735" type="button">Lumia 735<small>RM-1038 · RM-1039</small></button>
+        <button data-m="830" type="button">Lumia 830<small>RM-983 · RM-984 · RM-985</small></button>
+        <button data-m="640" type="button">Lumia 640<small>LTE · Not the 640 XL</small></button>
+        <button data-m="640xl" type="button">Lumia 640 XL<small>RM-1062 · RM-1063 · RM-1064 · RM-1065</small></button>
+        <button data-m="other" type="button">Another Lumia<small>Not supported yet</small></button>
+      </div>
+      <p class="model-note" id="model-note" data-kind="idle">Pick your phone first: the installer only runs on the models EXILE OS supports today.</p>
+    </div>
+
+    <ol class="roadmap">
+      <li><a href="#s1"><b>1</b><span>Get ready</span><em>2 min</em></a></li>
+      <li><a href="#s2"><b>2</b><span>Unlock</span><em>once, 10 min</em></a></li>
+      <li><a href="#s3"><b>3</b><span>Boot menu</span><em>once, 2 min</em></a></li>
+      <li><a href="#s4"><b>4</b><span>Install</span><em>every update, 5 min</em></a></li>
+      <li><a href="#s5"><b>5</b><span>Use it</span><em></em></a></li>
+    </ol>
+    <p class="roadmap-note"><b>Updating?</b> Steps 2 and 3 are done once. Go straight to <a href="#s4">step 4</a>.</p>
+
+    <div class="steps">
+      <div class="step" data-step="1" id="s1">
+        <div class="num">1</div>
+        <div class="body">
+          <h3>Get ready</h3>
+          <ul>
+            <li>Charge the phone above 50%.</li>
+            <li>A microSD card of 8 GB or more inside the phone. It will be erased. You don't need to take it out.</li>
+            <li>A Windows PC with Chrome or Edge, and a USB data cable.</li>
+            <li>Copy your photos and files somewhere safe.</li>
+          </ul>
+          <label class="check"><input type="checkbox"> I'm ready</label>
+        </div>
+        <div class="art"><div class="lumia mini green"><div class="glass"><div class="screen sd2"><svg viewBox="0 0 24 24"><path d="M7 2h8l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm3 3v4h2V5h-2Zm3 0v4h2V5h-2Zm3 1v3h2V7l-2-1Zm-9-1v4h2V5H7Z"/></svg><span>microSD 8 GB+</span></div></div></div></div>
+      </div>
+
+      <div class="step" data-step="2" id="s2">
+        <div class="num">2</div>
+        <div class="body">
+          <h3>Unlock the bootloader</h3>
+          <p>A Lumia only starts systems signed by Microsoft until it is unlocked. You do this once, with <a href="https://github.com/ReneLergner/WPinternals/releases" target="_blank" rel="noopener">WPInternals</a> on the PC.</p>
+          <div class="need">
+            <div><b>1</b><span><strong>Your own firmware (FFU)</strong>The FFU of your exact model and region. For an Italian Lumia 735: RM-1038, Italy variant.</span></div>
+            <div><b>2</b><span><strong>Emergency programmer</strong>A small file for your model that WPInternals uses to talk to the phone in emergency mode.</span></div>
+            <div><b>3</b><span><strong>Donor FFU</strong>The firmware of another Lumia that WPInternals borrows parts from. For the 735, a Lumia 550 FFU works.</span></div>
+          </div>
+          <p class="note">All three are on <a href="https://lumiadb.com/?model=RM-1038" target="_blank" rel="noopener">LumiaDB (RM-1038)</a>. Download them before you start: without the right files the unlock can't finish. Our test phone was unlocked with its Italian FFU and a Lumia 550 donor.</p>
+          <ul>
+            <li>Run WPInternals as administrator and connect the phone.</li>
+            <li>Open <b>Unlock &gt; Unlock bootloader</b> and give it the three files above.</li>
+            <li>Press Unlock and keep the cable connected until it's done.</li>
+          </ul>
+          <div class="warn">This is the only risky step. If it's interrupted the phone may not start; flashing the FFU again usually recovers it.</div>
+          <label class="check"><input type="checkbox"> Bootloader unlocked</label>
+        </div>
+        <div class="art"><div class="lumia mini orange"><div class="glass"><div class="screen pc"><svg viewBox="0 -960 960 960"><path d="M240-280q-33 0-56.5-23.5T160-360v-360q0-33 23.5-56.5T240-800h480q33 0 56.5 23.5T800-720v360q0 33-23.5 56.5T720-280H240Zm-80 160q-17 0-28.5-11.5T120-160q0-17 11.5-28.5T160-200h640q17 0 28.5 11.5T840-160q0 17-11.5 28.5T800-120H160Z"/></svg><span>WPInternals<br>on the PC</span></div></div></div></div>
+      </div>
+
+      <div class="step" data-step="3" id="s3">
+        <div class="num">3</div>
+        <div class="body">
+          <h3>Add EXILE OS to the boot menu</h3>
+          <ol>
+            <li>Start the phone in <b>Windows Phone</b> as usual and connect the cable. Mass Storage mode only works from a running Windows Phone: in flash mode (the lightning bolt) WPInternals doesn't see the phone.</li>
+            <li>In WPInternals choose <b>Switch to Mass Storage mode</b>. The phone restarts and its drives appear on the PC.</li>
+            <li>Press <b>Start EXILE OS by default</b> and pick the <b>EFIESP</b> folder inside the <b>MainOS</b> drive (or the EFIESP drive, if your phone shows one).</li>
+          </ol>
+          <div class="usb">
+            <div class="state"><span class="dot" id="esp-dot"></span><span id="esp-state">Waiting for the EFIESP drive</span></div>
+            <div class="btns">
+              <button class="btn fill small" id="esp-default">Start EXILE OS by default</button>
+              <button class="btn tonal small" id="esp-install">Start Windows Phone by default</button>
+              <button class="btn tonal small" id="esp-remove">Remove EXILE OS from the menu</button>
+            </div>
+            <pre class="log" id="esp-out"></pre>
+          </div>
+          <p class="note">The volume keys can't move inside the Lumia boot menu, so the phone starts the default system. Come back here to switch between EXILE OS and Windows Phone. A backup of the boot configuration is kept on the phone (BCD.cheipbak) and in your Downloads.</p>
+          <label class="check"><input type="checkbox"> Boot menu installed</label>
+        </div>
+        <div class="art"><div class="lumia mini green"><div class="glass"><div class="screen flash"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg></div></div></div><span class="cap">Flash mode</span></div>
+      </div>
+
+      <div class="step" data-step="4" id="s4">
+        <div class="num">4</div>
+        <div class="body">
+          <h3>Install EXILE OS</h3>
+          <ol>
+            <li>Press <b>Install EXILE OS</b>.</li>
+            <li>Restart the phone: hold <b>Power + Volume down</b> until it vibrates, then let go. Keep the cable connected.</li>
+            <li>For a few seconds the phone shows text on a black screen: that's the Cheip bootloader. The site finds it and writes EXILE OS to the microSD. The bar shows the progress, then the phone restarts by itself.</li>
+          </ol>
+          <p class="note">The first time, Chrome must be allowed to talk to the phone: while the bootloader text is on screen, press <b>Pair phone</b> and pick it in the list. The bootloader waits only a few seconds, so if you miss it, just restart the phone again.</p>
+          <div class="usb">
+            <div class="state"><span class="dot" id="usb-dot"></span><span id="usb-state">Not connected</span></div>
+            <div class="btns">
+              <button class="btn fill small" id="usb-install">Install EXILE OS</button>
+              <button class="btn tonal small" id="usb-connect">Pair phone</button>
+              <button class="btn tonal small" id="usb-reboot" disabled>Restart phone</button>
+            </div>
+            <p id="img-info" class="note"></p>
+            <div class="bar" id="usb-bar"><i></i></div>
+            <pre class="log" id="usb-out"></pre>
+            <details>
+              <summary>Phone tools: logs and Windows data</summary>
+              <p class="note">For troubleshooting only. Turn on Debug, restart the phone (Power + Volume down): the site keeps it in the bootloader and saves its logs to Downloads. Then the buttons below work. Turn Debug off afterwards, or the phone never starts EXILE OS.</p>
+              <label class="check"><input type="checkbox" id="usb-watch"> Debug: when the phone appears, keep it in the bootloader and read its logs</label>
+              <label class="check"><input type="checkbox" id="auto-install"> Install by itself as soon as the phone appears (with Debug on)</label>
+              <div class="note">Debug test image (booted right after the logs): <input type="file" id="test-img" accept=".img"></div>
+              <div class="btns"><button class="btn tonal small" id="serial-btn">Linux console (USB serial)</button></div>
+              <div class="btns">
+                <button class="btn tonal small" id="usb-boot" disabled>Boot a boot.img from RAM</button>
+                <input type="file" id="boot-file" accept=".img" hidden>
+                <button class="btn tonal small" id="usb-info" disabled>Device info</button>
+                <button class="btn tonal small" id="usb-log" disabled>Bootloader log</button>
+                <button class="btn tonal small" id="usb-klog" disabled>Last Linux log</button>
+                <button class="btn tonal small" id="usb-windows" disabled>Windows data (read only)</button>
+                <a class="btn tonal small dl" data-asset="boot.img" href="#">boot.img</a>
+              </div>
+            </details>
+          </div>
+          <label class="check"><input type="checkbox"> EXILE OS installed</label>
+        </div>
+        <div class="art"><div class="lumia mini white"><div class="glass"><div class="screen lk"><i></i><i></i><i class="s"></i><i></i><i class="s"></i></div></div></div><span class="cap">Cheip bootloader</span></div>
+      </div>
+
+      <div class="step" data-step="5" id="s5">
+        <div class="num">5</div>
+        <div class="body">
+          <h3>Start EXILE OS</h3>
+          <p>The phone starts EXILE OS by itself. The first start takes a little longer while the system grows to fill the microSD.</p>
+          <p><b>Logs from the PC:</b> with EXILE OS running and the cable connected, the PC sees the phone as a network card. Open <a href="http://172.16.42.1" target="_blank" rel="noopener">http://172.16.42.1</a> and press <b>Download the full log</b>.</p>
+          <p>To use Windows Phone again, repeat step 3 and press <b>Start Windows Phone by default</b>.</p>
+          <label class="check"><input type="checkbox"> EXILE OS is running</label>
+        </div>
+        <div class="art"><div class="lumia mini green"><div class="glass"><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><use href="#cookie"/></svg><div class="screen"><img src="img/lock.webp" alt="EXILE OS lock screen" width="720" height="1280"></div></div></div></div>
+      </div>
+    </div>
+      </div>
+  
+  </section>

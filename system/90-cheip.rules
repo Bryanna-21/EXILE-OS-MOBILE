@@ -1,0 +1,18 @@
+# Luminosità e torcia scrivibili dal gruppo video, così la shell non serve root
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/bl_power", RUN+="/bin/chmod g+w /sys/class/backlight/%k/bl_power"
+ACTION=="add", SUBSYSTEM=="leds", RUN+="/bin/chgrp video /sys/class/leds/%k/brightness", RUN+="/bin/chmod g+w /sys/class/leds/%k/brightness"
+# Modem file system (rmtfs looks for the Android names): Windows calls them
+# MODEM_FS1/2, MODEM_FSG, MODEM_FSC
+SUBSYSTEM=="block", ENV{PARTNAME}=="MODEM_FS1", SYMLINK+="disk/by-partlabel/modemst1"
+SUBSYSTEM=="block", ENV{PARTNAME}=="MODEM_FS2", SYMLINK+="disk/by-partlabel/modemst2"
+SUBSYSTEM=="block", ENV{PARTNAME}=="MODEM_FSG", SYMLINK+="disk/by-partlabel/fsg"
+SUBSYSTEM=="block", ENV{PARTNAME}=="MODEM_FSC", SYMLINK+="disk/by-partlabel/fsc"
+# ModemManager: the QMI port (rpmsg) and the data link (BAM-DMUX) are one modem
+SUBSYSTEMS=="wwan", ENV{ID_MM_PHYSDEV_UID}="qcom-soc"
+SUBSYSTEM=="net", DRIVERS=="bam-dmux", ENV{ID_MM_PHYSDEV_UID}="qcom-soc"
+
+# Camera on libcamera's software ISP: dma-buf buffers for the shell, which
+# runs as the phone's user (in the video group), not root
+SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660"
+KERNEL=="udmabuf", GROUP="video", MODE="0660"

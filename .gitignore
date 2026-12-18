@@ -1,0 +1,20 @@
+shell/target/
+*.rsa
+!keys/*.rsa.pub
+dist-*
+ota/
+out/
+web-demo/pkg/
+/boot/
+apps/*/target/
+# out-of-tree kernel module builds (kernel/ssd, kernel/mss)
+kernel/*/*.o
+kernel/*/*.ko
+kernel/*/*.mod
+kernel/*/*.mod.c
+kernel/*/.*.cmd
+kernel/*/modules.order
+kernel/*/Module.symvers
+kernel/*/.tmp_versions/
+kernel/*/.*.d
+__pycache__/

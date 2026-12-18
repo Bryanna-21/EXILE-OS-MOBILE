@@ -1,0 +1,47 @@
+arm: dts: qcom-msm8909: add 1363.2 MHz CPU OPP + unlock PLL rate
+
+Mainline tops the MSM8909 CPU OPP table at 1267.2 MHz. The a53pll
+kernel driver already has hardware-validated PLL rate entries for
+1363.2 MHz and 1401.6 MHz (drivers/clk/qcom/a53-pll.c), but the
+a7pll_opp_table in the DT only exposes up to 1267.2 MHz, which
+caps the achievable CPU rate regardless of what the CPU OPP table
+asks for.
+
+This patch:
+  1. Adds a 1363.2 MHz entry to the a7pll_opp_table so the PLL
+     driver's qcom_a53pll_get_freq_tbl() picks it up.
+  2. Adds a matching 1363.2 MHz OPP to the CPU OPP table at the
+     super_turbo rpmpd level, gated to top speed-bin only.
+
+Caveats:
+  - Above 1267.2 the SoC is not Qualcomm-characterised. Instability,
+    crashes under load, or thermal cut-outs are possible.
+  - The rpmpd super_turbo level is the highest voltage class the PMIC
+    can request; no additional voltage headroom is available.
+  - opp-supported-hw = <0x1> gates the CPU OPP to the top speed-bin
+    only; slower-binned chips will silently ignore it.
+
+--- a/arch/arm/boot/dts/qcom/qcom-msm8909.dtsi
++++ b/arch/arm/boot/dts/qcom/qcom-msm8909.dtsi
+@@ -172,6 +172,11 @@
+ 			required-opps = <&rpmpd_opp_super_turbo>;
+ 			opp-supported-hw = <0x1>;
+ 		};
++		opp-1363200000 {
++			opp-hz = /bits/ 64 <1363200000>;
++			required-opps = <&rpmpd_opp_super_turbo>;
++			opp-supported-hw = <0x1>;
++		};
+ 	};
+
+ 	firmware {
+@@ -1365,6 +1370,9 @@
+ 				opp-1267200000 {
+ 					opp-hz = /bits/ 64 <1267200000>;
+ 				};
++				opp-1363200000 {
++					opp-hz = /bits/ 64 <1363200000>;
++				};
+ 			};
+ 		};
+

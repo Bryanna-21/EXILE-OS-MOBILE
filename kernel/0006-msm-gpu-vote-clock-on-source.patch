@@ -1,0 +1,27 @@
+--- a/drivers/gpu/drm/msm/msm_gpu.c	2026-11-30 12:34:23.910375144 +0100
++++ b/drivers/gpu/drm/msm/msm_gpu.c	2026-11-30 12:34:33.369328895 +0100
+@@ -57,8 +57,23 @@
+ 
+ static int enable_clk(struct msm_gpu *gpu)
+ {
+-	if (gpu->core_clk && gpu->fast_rate)
++	if (gpu->core_clk && gpu->fast_rate) {
++		struct clk *src = clk_get_parent(gpu->core_clk);
++
+ 		dev_pm_opp_set_rate(&gpu->pdev->dev, gpu->fast_rate);
++		/*
++		 * EXILE OS (MSM8226): the core clock is a branch of the RPM
++		 * gfx3d clock and does not pass the rate up, so the RPM vote
++		 * stayed at the boot handoff value. Vote the OPP rate on the
++		 * source itself
++		 */
++		if (src) {
++			int r = clk_set_rate(src, gpu->fast_rate);
++
++			pr_info_once("cheip: gpu clock source set to %lu (ret %d), reads %lu\n",
++				     gpu->fast_rate, r, clk_get_rate(src));
++		}
++	}
+ 
+ 	/* Set the RBBM timer rate to 19.2Mhz */
+ 	if (gpu->rbbmtimer_clk)

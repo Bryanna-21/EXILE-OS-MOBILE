@@ -1,14 +1,8 @@
 name: Sito installer
 
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", "shell/**", "web-demo/**", "devices/**", "tools/site_build.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
   # once a day: ports whose pull request was closed leave the list
-  schedule:
-    - cron: "23 4 * * *"
-  # A new release puts its image chunks on the site
   workflow_run:
     workflows: ["Release EXILE OS"]
     types: [completed]

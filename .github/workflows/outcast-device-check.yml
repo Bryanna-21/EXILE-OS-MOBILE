@@ -1,0 +1,24 @@
+name: Outcast device check (xiaomi-sky)
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Device folder under devices/
+        required: true
+        default: xiaomi-sky
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate device metadata
+        run: |
+          DEV="${{ inputs.device }}"
+          test -d "devices/$DEV"
+          python3 tools/device_check.py "devices/$DEV"
+          test -f "devices/$DEV/kernel/sm4450-xiaomi-sky.dts" || true

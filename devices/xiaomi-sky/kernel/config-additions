@@ -80,3 +80,9 @@ CONFIG_QCOM_QFPROM=y
 # audio: WCD937x codec on SoundWire (the rest of the Qualcomm audio stack is =m in defconfig)
 CONFIG_SND_SOC_WCD937X_SDW=m
 CONFIG_SND_SOC_AW87390=m
+
+# Waydroid / Android container support
+CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_NF_CT_NETLINK=y
+# CONFIG_RT_GROUP_SCHED is not set

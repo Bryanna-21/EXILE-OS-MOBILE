@@ -1,0 +1,33 @@
+name: Outcast sky check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dtc
+        run: sudo apt-get update -q && sudo apt-get install -y -q device-tree-compiler
+      - name: Check device metadata and required files
+        run: |
+          python3 tools/device_check.py devices/xiaomi-sky
+          for f in device.json install.json build.sh README.md STATUS.md make-dtbo.sh \
+                   kernel/sm4450-xiaomi-sky.dts kernel/config-additions \
+                   pmaports/device-xiaomi-sky/APKBUILD \
+                   pmaports/linux-postmarketos-qcom-sm4450/APKBUILD; do
+            test -s "devices/xiaomi-sky/$f" || { echo "::error::Missing $f"; exit 1; }
+          done
+      - name: Verify APKBUILD patch list matches kernel/*.patch
+        run: |
+          APK="devices/xiaomi-sky/pmaports/linux-postmarketos-qcom-sm4450/APKBUILD"
+          sed -n '/^source="/,/"$/p' "$APK" | grep -oE '[0-9]{4}-[^"[:space:]]+\.patch' | sort -u > /tmp/apk_patches
+          (cd devices/xiaomi-sky/kernel && ls -1 *.patch) | sort -u > /tmp/disk_patches
+          diff -u /tmp/apk_patches /tmp/disk_patches
+      - name: Syntax-check DTS (allow unresolved phandles/overlays)
+        run: |
+          dtc -I dts -O dtb -@ -o /tmp/sm4450-xiaomi-sky.dtb devices/xiaomi-sky/kernel/sm4450-xiaomi-sky.dts

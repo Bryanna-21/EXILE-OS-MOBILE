@@ -14,10 +14,19 @@ for arg in "$@"; do
 done
 
 check_binder() {
-  if [ -e /dev/binderfs/binder ] || [ -e /dev/binder ]; then
-    echo "Binder: OK"
+  mounted=0
+  if [ -r /proc/mounts ] && grep -qE '[[:space:]]/dev/binderfs[[:space:]]binderfs[[:space:]]' /proc/mounts; then
+    mounted=1
+  fi
+
+  if [ "$mounted" -eq 1 ] && [ -e /dev/binderfs/binder ]; then
+    echo "Binder: OK (binderfs mounted)"
+  elif [ -e /dev/binder ]; then
+    echo "Binder: OK (legacy /dev/binder)"
+  elif [ -e /dev/binderfs/binder ]; then
+    echo "Binder: DEGRADED (/dev/binderfs/binder present without active binderfs mount)"
   else
-    echo "Binder: MISSING (check CONFIG_ANDROID_BINDERFS / mount)"
+    echo "Binder: MISSING (mount binderfs or check CONFIG_ANDROID_BINDERFS)"
   fi
 }
 

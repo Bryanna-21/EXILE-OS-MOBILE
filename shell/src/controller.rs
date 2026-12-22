@@ -134,7 +134,7 @@ pub fn when(ts: i64, now: NaiveDateTime) -> String {
 }
 
 /// App di sistema: (id, nome, nel dock)
-pub const SYSTEM_APPS: [(&str, &str, bool); 22] = [
+pub const SYSTEM_APPS: [(&str, &str, bool); 24] = [
     ("phone", "Phone", true),
     ("messages", "Messages", true),
     ("browser", "Browser", true),
@@ -157,6 +157,8 @@ pub const SYSTEM_APPS: [(&str, &str, bool); 22] = [
     ("maps", "Maps", false),
     ("code", "Code", false),
     ("remote", "Remote", false),
+    ("arc-ai", "Arc AI", false),
+    ("launcher", "EXILE Launcher", false),
 ];
 
 /// Apps for hardware not every device has: they exist only where the device

@@ -1,0 +1,40 @@
+name: EXILE Launcher smoke
+
+on:
+  pull_request:
+    paths:
+      - 'apps/exile-launcher/**'
+      - 'apps/exile-store/catalog/**'
+      - '.github/workflows/exile-launcher-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/exile-launcher/**'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate launcher layout and launch intent
+        run: |
+          PYTHONPATH=apps/exile-launcher/src python3 - <<'PY'
+          from launcher import build_home_layout, make_launch_intent
+
+          layout = build_home_layout(
+              "apps/exile-store/catalog/apps.json",
+              arch="aarch64",
+              android_ready=False,
+              windows_layer="unavailable",
+          )
+          dock_ids = [a["id"] for a in layout["dock"]]
+          assert dock_ids == ["org.exile.bridgeline", "org.exile.novagram"]
+
+          intent = make_launch_intent(layout["dock"][0])
+          assert intent["action"] == "launch"
+          assert intent["runtime"] == "native"
+          print("launcher smoke ok:", dock_ids, intent)
+          PY

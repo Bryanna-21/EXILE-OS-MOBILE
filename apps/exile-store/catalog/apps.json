@@ -22,6 +22,28 @@
       "arches": ["aarch64", "x86_64"],
       "source": "internal:apps/novagram",
       "sha256": "pending-build"
+    },
+    {
+      "id": "org.exile.launcher",
+      "name": "EXILE Launcher",
+      "summary": "Catalog-driven home dock, grid, and runtime launch router",
+      "category": "System",
+      "version": "0.1.0",
+      "runtime": "native",
+      "arches": ["aarch64", "x86_64", "riscv64", "armv7"],
+      "source": "internal:apps/exile-launcher",
+      "sha256": "pending-build"
+    },
+    {
+      "id": "org.exile.arc-ai",
+      "name": "Arc AI",
+      "summary": "Capability-gated assistant layer with local, remote, and offline modes",
+      "category": "Productivity",
+      "version": "0.1.0",
+      "runtime": "native",
+      "arches": ["aarch64", "x86_64"],
+      "source": "internal:apps/arc-ai",
+      "sha256": "pending-build"
     }
   ]
 }

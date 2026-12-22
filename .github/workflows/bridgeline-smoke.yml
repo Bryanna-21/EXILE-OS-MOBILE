@@ -1,0 +1,33 @@
+name: Bridgeline protocol smoke
+
+on:
+  pull_request:
+    paths:
+      - 'apps/bridgeline/**'
+      - '.github/workflows/bridgeline-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/bridgeline/**'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run protocol smoke check
+        run: |
+          python3 - <<'PY'
+          from apps.bridgeline.src.protocol import BridgelineState, apply_command, decode_command
+
+          st = BridgelineState()
+          msg = apply_command(st, decode_command('{"new_tab":"https://example.org","space":"Work","lite":true}'))
+          assert msg["state"]["app"] == "bridgeline"
+          assert msg["state"]["space"] == "Work"
+          assert msg["state"]["active_tab"] == 0
+          assert msg["state"]["preset"] == "bridgeline-default"
+          print("protocol smoke ok:", msg["state"]["app"], msg["state"]["space"])
+          PY

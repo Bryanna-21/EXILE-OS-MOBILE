@@ -1,0 +1,35 @@
+name: Arc AI smoke
+
+on:
+  pull_request:
+    paths:
+      - 'apps/arc-ai/**'
+      - '.github/workflows/arc-ai-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/arc-ai/**'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Arc AI backend selection and request bounding
+        run: |
+          PYTHONPATH=apps/arc-ai/src python3 - <<'PY'
+          from assistant import ArcConfig, build_request
+
+          cfg = ArcConfig(backend="local-ollama", max_context_chars=20)
+          low_mem = build_request("summarize", "x" * 100, cfg, memory_mb=1024)
+          assert low_mem["backend"] == "offline-fallback"
+          assert low_mem["truncated"] is True
+          assert len(low_mem["prompt"]) == 20
+
+          ok_mem = build_request("explain", "hello", cfg, memory_mb=8192)
+          assert ok_mem["backend"] == "local-ollama"
+          print("arc-ai smoke ok:", low_mem["backend"], ok_mem["backend"])
+          PY

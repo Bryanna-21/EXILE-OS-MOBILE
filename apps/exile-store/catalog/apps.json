@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "apps": [
+    {
+      "id": "org.exile.bridgeline",
+      "name": "Bridgeline",
+      "summary": "Unified browser shell with Spaces, Profiles, and lite mode",
+      "category": "Internet",
+      "version": "0.1.0",
+      "runtime": "native",
+      "arches": ["aarch64", "x86_64", "riscv64", "armv7"],
+      "source": "internal:apps/bridgeline",
+      "sha256": "pending-build"
+    },
+    {
+      "id": "org.exile.novagram",
+      "name": "Novagram",
+      "summary": "Native messaging client",
+      "category": "Communication",
+      "version": "0.1.0",
+      "runtime": "native",
+      "arches": ["aarch64", "x86_64"],
+      "source": "internal:apps/novagram",
+      "sha256": "pending-build"
+    }
+  ]
+}

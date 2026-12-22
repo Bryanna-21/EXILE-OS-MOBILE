@@ -1,0 +1,32 @@
+name: EXILE Store catalog smoke
+
+on:
+  pull_request:
+    paths:
+      - 'apps/exile-store/**'
+      - '.github/workflows/exile-store-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/exile-store/**'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate catalog and device filtering
+        run: |
+          PYTHONPATH=apps/exile-store/src python3 - <<'PY'
+          from catalog import load_catalog, filter_for_device
+
+          cat = load_catalog("apps/exile-store/catalog/apps.json")
+          arm_apps = filter_for_device(cat, arch="aarch64", android_ready=False, windows_layer="unavailable")
+          ids = [a["id"] for a in arm_apps]
+          assert "org.exile.bridgeline" in ids
+          assert "org.exile.novagram" in ids
+          print("store smoke ok:", ids)
+          PY

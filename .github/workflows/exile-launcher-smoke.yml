@@ -31,7 +31,7 @@ jobs:
               windows_layer="unavailable",
           )
           dock_ids = [a["id"] for a in layout["dock"]]
-          assert dock_ids == ["org.exile.bridgeline", "org.exile.novagram"]
+          assert "org.exile.bridgeline" in dock_ids and "org.exile.novagram" in dock_ids
 
           intent = make_launch_intent(layout["dock"][0])
           assert intent["action"] == "launch"

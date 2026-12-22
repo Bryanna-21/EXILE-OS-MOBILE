@@ -1,0 +1,45 @@
+name: Catalog and shell wiring smoke
+
+on:
+  pull_request:
+    paths:
+      - 'apps/exile-store/catalog/apps.json'
+      - 'apps/exile-launcher/src/shell_dispatch.py'
+      - '.github/workflows/catalog-shell-wiring-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/exile-store/catalog/apps.json'
+      - 'apps/exile-launcher/src/shell_dispatch.py'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify catalog registration and shell dispatch
+        run: |
+          PYTHONPATH=apps/exile-launcher/src python3 - <<'PY'
+          from launcher import build_home_layout, make_launch_intent
+          from shell_dispatch import dispatch_intent
+
+          layout = build_home_layout(
+              "apps/exile-store/catalog/apps.json",
+              arch="aarch64",
+              android_ready=False,
+              windows_layer="unavailable",
+          )
+          grid_ids = {a["id"] for a in layout["grid"]}
+          assert "org.exile.launcher" in grid_ids
+          assert "org.exile.arc-ai" in grid_ids
+
+          arc_entry = next(a for a in layout["grid"] if a["id"] == "org.exile.arc-ai")
+          intent = make_launch_intent(arc_entry)
+          routed = dispatch_intent(intent, memory_mb=2048)
+          assert routed["route"] == "arc-ai"
+          assert routed["payload"]["backend"] == "offline-fallback"
+          print("wiring smoke ok:", sorted(grid_ids), routed["route"])
+          PY

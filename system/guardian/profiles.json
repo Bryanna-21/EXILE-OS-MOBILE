@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "active_profile": "balanced",
+  "profiles": {
+    "balanced": {
+      "default_policy": "allow-established",
+      "block_roaming_background": true,
+      "lockdown": false,
+      "apps": {
+        "org.exile.bridgeline": { "lan": true, "wan": true, "metered": true },
+        "org.exile.novagram": { "lan": true, "wan": true, "metered": true },
+        "org.exile.arc-ai": { "lan": true, "wan": false, "metered": false }
+      }
+    },
+    "lockdown": {
+      "default_policy": "deny-all-except-loopback",
+      "block_roaming_background": true,
+      "lockdown": true,
+      "apps": {}
+    }
+  }
+}

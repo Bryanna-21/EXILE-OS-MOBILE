@@ -1,0 +1,44 @@
+name: Guardian policy smoke
+
+on:
+  pull_request:
+    paths:
+      - 'system/guardian/**'
+      - 'system/guardian.initd'
+      - '.github/workflows/guardian-policy-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'system/guardian/**'
+      - 'system/guardian.initd'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Guardian policy profiles
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("system/guardian/profiles.json").read_text(encoding="utf-8"))
+          assert data.get("schema_version") == 1
+          active = data.get("active_profile")
+          profiles = data.get("profiles", {})
+          assert active in profiles, f"missing active profile: {active}"
+          for name, prof in profiles.items():
+              assert prof.get("default_policy") in ("allow-established", "deny-all-except-loopback"), name
+              assert isinstance(prof.get("lockdown"), bool), name
+              apps = prof.get("apps", {})
+              for app_id, rules in apps.items():
+                  for k in ("lan", "wan", "metered"):
+                      assert isinstance(rules.get(k), bool), f"{name}:{app_id}:{k}"
+          print("guardian policy ok:", active, sorted(profiles.keys()))
+          PY
+      - name: Check OpenRC script syntax
+        run: sh -n system/guardian.initd

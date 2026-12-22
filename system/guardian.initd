@@ -1,0 +1,39 @@
+#!/sbin/openrc-run
+
+name="EXILE OS Guardian"
+description="Userspace firewall policy loader for EXILE OS"
+
+command="/usr/libexec/cheip/cheip-helper"
+command_args="guardian apply /etc/guardian/profiles.json"
+pidfile="/run/guardian.pid"
+
+depend() {
+        need localmount
+        after udev net
+        before cheip-shell
+}
+
+start() {
+        ebegin "Applying Guardian firewall policy"
+        if [ -x "$command" ]; then
+                "$command" guardian apply /etc/guardian/profiles.json
+                eend $?
+        else
+                ewarn "cheip-helper not present; skipping Guardian apply"
+                eend 0
+        fi
+}
+
+reload() {
+        ebegin "Reloading Guardian firewall policy"
+        "$command" guardian apply /etc/guardian/profiles.json
+        eend $?
+}
+
+status() {
+        if [ -x "$command" ]; then
+                "$command" guardian status
+        else
+                einfo "Guardian policy staged (helper pending)"
+        fi
+}

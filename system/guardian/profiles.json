@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "default_profile": "balanced",
+  "profiles": {
+    "balanced": {
+      "description": "Allow outbound established traffic, DNS, HTTP/HTTPS; drop unsolicited inbound.",
+      "default_inbound": "drop",
+      "default_outbound": "allow",
+      "allow_lan": true,
+      "strict_dns": false
+    },
+    "strict": {
+      "description": "Restrict outbound traffic to DNS and HTTPS only; block LAN discovery.",
+      "default_inbound": "drop",
+      "default_outbound": "drop",
+      "allow_lan": false,
+      "strict_dns": true
+    },
+    "offline": {
+      "description": "Drop all non-loopback traffic.",
+      "default_inbound": "drop",
+      "default_outbound": "drop",
+      "allow_lan": false,
+      "strict_dns": false
+    }
+  }
+}

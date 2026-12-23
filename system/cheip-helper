@@ -1165,6 +1165,32 @@ PY
 			$how -f
 		" >/dev/null 2>&1 &
 		;;
+	guardian)
+		GUARDIAN_PROFILES="/etc/guardian/profiles.json"
+		[ -f "$GUARDIAN_PROFILES" ] || GUARDIAN_PROFILES="system/guardian/profiles.json"
+		GUARDIAN_STATE="/var/lib/cheip/guardian-profile"
+		case "${2:-}" in
+			status)
+				cur=$(cat "$GUARDIAN_STATE" 2>/dev/null || echo "unset")
+				echo "profile=$cur config=$GUARDIAN_PROFILES"
+				;;
+			apply)
+				prof="${3:-}"
+				case "$prof" in ""|*[!a-z0-9_-]*) echo "uso: guardian apply <profile>" >&2; exit 2 ;; esac
+				if ! grep -q "\"$prof\"" "$GUARDIAN_PROFILES" 2>/dev/null; then
+					echo "guardian: unknown profile $prof" >&2
+					exit 2
+				fi
+				mkdir -p /var/lib/cheip 2>/dev/null || true
+				printf "%s\n" "$prof" > "$GUARDIAN_STATE"
+				echo "guardian: applied $prof"
+				;;
+			*)
+				echo "uso: guardian apply <profile> | status" >&2
+				exit 2
+				;;
+		esac
+		;;
 	*)
 		echo "uso: cheip-helper update | governor <nome> | android start|stop" >&2
 		exit 2

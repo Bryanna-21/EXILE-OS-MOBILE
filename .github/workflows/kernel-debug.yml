@@ -13,7 +13,32 @@ permissions:
   contents: write
 
 jobs:
+  patch-audit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Linux 6.16.12 tree for patch dry-run
+        run: |
+          set -euo pipefail
+          curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.16.12.tar.xz | tar -xJ
+          mv linux-6.16.12 linux
+      - name: Dry-run apply kernel/00*.patch series
+        working-directory: linux
+        run: |
+          set -euo pipefail
+          failed=0
+          for p in ../kernel/00*.patch; do
+            echo "=== Checking $p ==="
+            if ! git apply --check --stat "$p" 2>/dev/null && ! patch --dry-run -p1 --forward < "$p"; then
+              echo "FAIL: $p" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
   build:
+    needs: patch-audit
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

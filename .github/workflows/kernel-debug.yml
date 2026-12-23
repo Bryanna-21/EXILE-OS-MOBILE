@@ -82,7 +82,11 @@ jobs:
         run: |
           set -e
           # the initramfs from the stable release (v0.4.11 lost its image: 404)
-          gh release download "v$(tr -d ' \n' < STABLE)" --repo "$GITHUB_REPOSITORY" -p dist-qcom-msm8226.img.xz -O img.xz
+					STABLE_TAG="v$(tr -d ' \n' < STABLE)"
+					[ -n "$STABLE_TAG" ] && [ "$STABLE_TAG" != "v" ] || { echo "ERROR: STABLE tag file is empty" >&2; exit 1; }
+					gh release view "$STABLE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "dist-qcom-msm8226.img.xz" || { echo "ERROR: dist-qcom-msm8226.img.xz missing on $STABLE_TAG" >&2; exit 1; }
+					gh release download "$STABLE_TAG" --repo "$GITHUB_REPOSITORY" -p dist-qcom-msm8226.img.xz -O img.xz
+					[ -s img.xz ] || { echo "ERROR: downloaded img.xz is empty" >&2; exit 1; }
           xz -dc img.xz | dd of=boot.part bs=512 skip=2048 count=997376 iflag=fullblock status=none
           rm img.xz
           debugfs -R "dump /initramfs initramfs" boot.part

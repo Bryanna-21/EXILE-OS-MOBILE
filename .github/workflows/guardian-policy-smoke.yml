@@ -1,0 +1,29 @@
+name: guardian-policy-smoke
+
+on:
+  push:
+    branches:
+      - main
+      - staging/exile-os-mobile
+      - feat/guardian-helper
+    paths:
+      - "system/guardian/**"
+      - "system/cheip-helper"
+      - ".github/workflows/guardian-policy-smoke.yml"
+  pull_request:
+    paths:
+      - "system/guardian/**"
+      - "system/cheip-helper"
+      - ".github/workflows/guardian-policy-smoke.yml"
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Guardian profiles JSON
+        run: jq empty system/guardian/profiles.json
+      - name: Check cheip-helper shell syntax
+        run: sh -n system/cheip-helper
+      - name: Verify guardian status dispatch
+        run: sh system/cheip-helper guardian status

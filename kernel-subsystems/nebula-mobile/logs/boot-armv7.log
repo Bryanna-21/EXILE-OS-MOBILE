@@ -1,0 +1,50 @@
+Nebula Mobile 0.3.0 (ARMv7-A) - privilege level 1
+dtb: 0x48000000 (1048576 bytes)  cpus: 1  psci: Hvc
+ram bank: 0x40000000+256 MiB
+reserved regions: 0
+uart: Some((Pl011, 9000000))
+mmu: on; managed ram 0x40000000..0x50000000; image 0x40010000..0x4009a000
+frames: 65382 free (255 MiB)
+timer: 62500000 Hz counter, 100 Hz tick, irq 30
+gic: V2 { dist: 8000000, cpu: 8010000 }
+disk: virtio-blk at 0xa003e00, 40 MiB, FAT32
+smp: 1 cpu(s) online
+-- self-test --
+[ ok ] MMU and W^X controls are enabled
+[ ok ] kernel write to .rodata faults
+[ ok ] .rodata unchanged
+[ ok ] kernel write to .text faults
+[ ok ] kernel execute from .data faults
+[ ok ] frame alloc_contig(8)
+[ ok ] frame memory read/write
+[ ok ] frame free
+[ ok ] frame double free rejected
+[ ok ] frame count restored
+[ ok ] allocator holds back every reserved region
+[skip] no no-map region to probe
+[ ok ] sleep(30) wakes after 30 ticks
+[ ok ] 30 ticks span about 30 timer periods
+[ ok ] 3 non-yielding workers are all preempted in
+[ ok ] round-robin gives each worker >= 5 of 30 ticks
+[ ok ] priority 1 thread starves while priority 5 runs
+[ ok ] priority 7 sleeper wakes exactly on time
+[ ok ] workers return and exit
+[ ok ] low priority thread runs once higher ones are gone
+[ ok ] low priority thread exits
+[ ok ] 100 thread lifetimes leak no frames
+[skip] multi-core checks: one CPU online
+[ ok ] loader reports unsupported on ARMv7
+  hello from user mode
+[ ok ] user process writes via syscall and exits 42
+[ ok ] user read of kernel memory kills the process
+[ ok ] user write to own code kills the process
+[ ok ] user read of another stack kills the process
+[ ok ] user execute from stack kills the process
+[ ok ] user privileged instruction kills the process
+[ ok ] write syscall rejects a kernel pointer
+[ ok ] two user processes are preempted and both finish
+[ ok ] spawn_user refuses a kernel entry point
+[ ok ] 200 yields return and time is monotonic
+[ ok ] PSCI_VERSION reports >= 1.0
+-- done: 33 passed, 0 failed --
+NEBULA-MOBILE SELFTEST: PASS

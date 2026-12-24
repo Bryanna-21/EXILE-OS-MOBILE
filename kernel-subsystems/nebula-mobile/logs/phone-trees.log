@@ -1,0 +1,17 @@
+
+running 4 tests
+qcom-msm8926-microsoft-superman-lte: uart=Some((UartDm, f991f000)) gic=V2 { dist: f9000000, cpu: f9002000 } timer=19@0 psci=Absent reserved=3 fb=Some(Framebuffer { base: 3200000, size: 800000, width: 2d0, height: 500, stride: b40, format: Xrgb8888 })
+qcom-msm8974-lge-nexus5-hammerhead: uart=Some((UartDm, f991d000)) gic=V2 { dist: f9000000, cpu: f9002000 } timer=19@19200000 psci=Absent reserved=9 fb=None
+  ram 0x0..0x40000000, 989 MiB free
+test lumia_735 ... ok
+  ram 0x0..0x40000000, 896 MiB free
+test nexus_5 ... ok
+sdm845-oneplus-fajita: uart=Some((Geni, a84000)) gic=V3 { dist: 17a00000, redist: 17a60000, redist_size: 100000 } timer=18@0 psci=Smc reserved=23 fb=Some(Framebuffer { base: 9d400000, size: 2400000, width: 438, height: 924, stride: 10e0, format: Xrgb8888 })
+sdm845-xiaomi-beryllium-tianma: uart=None gic=V3 { dist: 17a00000, redist: 17a60000, redist_size: 100000 } timer=18@0 psci=Smc reserved=21 fb=Some(Framebuffer { base: 9d400000, size: 2400000, width: 438, height: 8c6, stride: 10e0, format: Xrgb8888 })
+  ram 0x80000000..0xc0000000, 689 MiB free
+test oneplus_6t ... ok
+  ram 0x80000000..0xc0000000, 689 MiB free
+test poco_f1 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,13 @@
+[package]
+name = "init"
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "The first program Nebula Mobile loads from disk; it exercises the syscalls"
+
+# Built on its own, for user mode, not as part of the kernel.
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2

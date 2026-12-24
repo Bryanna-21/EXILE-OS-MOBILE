@@ -1,0 +1,6 @@
+PASS aarch64 gicv3                      -- done: 32 passed, 0 failed --
+PASS aarch64 gicv2 screen               -- done: 33 passed, 0 failed --
+PASS armv7 gicv2 screen                 -- done: 33 passed, 0 failed --
+PASS aarch64 gicv3 screen no-serial     -- done: 33 passed, 0 failed --
+PASS armv7 gicv2 screen no-serial       -- done: 33 passed, 0 failed --
+hardware-like cases: 5 passed, 0 failed

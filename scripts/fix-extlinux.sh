@@ -19,7 +19,7 @@ debugfs -w -R "write $TMP/ext.conf /extlinux/extlinux.conf" "$TMP/boot" >/dev/nu
 debugfs -R "cat /extlinux/extlinux.conf" "$TMP/boot" 2>/dev/null
 # All four cores: the Lumia UEFI parks CPU1-3 at the parking protocol mailboxes
 # 0x301000 + n * 0x1000 (ACPI MADT of the MSM8x26 Lumias). Keep that memory
-# untouched and boot the cores through it (kernel/0001-ARM-qcom-parking-protocol-SMP.patch)
+# untouched and boot the cores through it (legacy kernel/0001 patch removed; now under kernel-subsystems/nebula-kernel)
 debugfs -R "dump /$DTB $TMP/dtb" "$TMP/boot" >/dev/null 2>&1
 patch_dtb() {
 	# Only replace the DTB once the new one exists (errexit is off inside "||")
